@@ -24,7 +24,7 @@ Based on repository commit `986d3a1e5d7d2e86d3330ccfeca8df3c4c7a6b2f`.
 
 ## Not yet verified or provisioned
 
-Docker is not installed in the local execution environment, so the container build/start checks are configured in CI but have not been run locally. Vercel deployment, the actual Hugging Face service, production storage and live model calls were not tested here. Existing hosted files/settings were not migrated or changed.
+Docker is not installed in the local execution environment. The GitHub Actions run for runtime-code commit `43d1f74a087d3d7a517c26b91e3cd2f14fe5bd95` nevertheless passed on Linux, including Python 3.11 tests, Node tests, the browser smoke workflow, static frontend build, Docker image build and container health smoke test: https://github.com/Joe254h/meeting/actions/runs/46388748726 . Vercel deployment, the actual Hugging Face service, production storage and live model calls were not tested here. Existing hosted files/settings were not migrated or changed.
 
 Deployment needs the actual reachable backend origin, Vercel project/domain, access token, provider keys and a verified persistent data volume. Enter secrets through the hosting platforms, not in chat or frontend build variables. An HF-private web Space requires a server-side access gateway before a separately hosted Vercel interface can call it. No Space visibility change is made by this patch.
 
