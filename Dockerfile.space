@@ -1,0 +1,38 @@
+FROM ghcr.io/ggml-org/llama.cpp:server
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+ENV UV_PYTHON_INSTALL_DIR=/opt/python
+RUN uv python install 3.11 && uv venv --python 3.11 /opt/venv
+ENV PATH=/opt/venv/bin:$PATH
+COPY requirements.txt /tmp/requirements.txt
+RUN uv pip install --python /opt/venv/bin/python -r /tmp/requirements.txt faster-whisper==1.2.1
+RUN mkdir -p /home/user/app && chown -R 1000:1000 /home/user
+USER 1000:1000
+WORKDIR /home/user/app
+COPY --chown=1000:1000 . .
+ENV HOME=/home/user \
+    LD_LIBRARY_PATH=/app \
+    HF_HOME=/home/user/.cache/huggingface \
+    LLAMA_CACHE=/home/user/.cache/llama \
+    PORT=7860 \
+    DATA_DIR=/home/user/app/data \
+    APP_NAME="ICPAC Rapporteur" \
+    TRANSCRIBER=hf_gpu \
+    LOCAL_WHISPER_MODEL=deepdml/faster-whisper-large-v3-turbo-ct2 \
+    LOCAL_WHISPER_DEVICE=cpu \
+    LOCAL_WHISPER_THREADS=2 \
+    REPORT_PROVIDER=hf_gpu \
+    HF_MODEL_SPACE=joe254h/icpac-rapporteur-gpu \
+    OLLAMA_BASE_URL=http://127.0.0.1:8081/v1 \
+    OLLAMA_MODEL=local-qwen \
+    LOCAL_MODEL_LABEL="Qwen on this Space (CPU)" \
+    MAX_RECORDING_MINUTES=180 \
+    TRANSCRIBE_PARALLEL=1 \
+    HOSTED_EPHEMERAL=1
+EXPOSE 7860
+ENTRYPOINT []
+HEALTHCHECK CMD curl -f http://127.0.0.1:7860/health || exit 1
+CMD ["sh", "start-space.sh"]

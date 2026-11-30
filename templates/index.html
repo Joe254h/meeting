@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ app_name }}</title>
+  <meta name="description" content="Record a Teams or Google Meet meeting, transcribe it with Whisper in English or Kiswahili, and get a formatted report and slides.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%23171329'/%3E%3Ccircle cx='16' cy='16' r='11' fill='none' stroke='%233CC6B5' stroke-width='2' stroke-dasharray='3 2'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%23FF5A4E'/%3E%3C/svg%3E">
+  <meta name="theme-color" content="#f6f8f4">
+  <script>
+    /* apply the saved theme before the page paints, so it never flashes */
+    try { var t = localStorage.getItem("kikao.themeVersion") === "forecast-desk-v2" ? localStorage.getItem("kikao.theme") : "light"; if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;700;800&family=Figtree:wght@400;500;600;700&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;1,7..72,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/forecast-desk.css') }}">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to meeting workspace</a>
+  {% if ephemeral %}<p class="storage-notice" role="note">Private evaluation Space. Export important recordings, transcripts and reports: this server's disk can reset when it restarts or sleeps. CPU processing of long meetings can take a while.</p>{% endif %}
+  <!-- icon set (stroke icons, 24px grid) -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-gear" viewBox="0 0 24 24"><path d="M12.2 2h-.4a2 2 0 0 0-2 2v.2a2 2 0 0 1-1 1.7l-.4.3a2 2 0 0 1-2 0l-.2-.1a2 2 0 0 0-2.7.7l-.2.4a2 2 0 0 0 .7 2.7l.2.1a2 2 0 0 1 1 1.7v.6a2 2 0 0 1-1 1.7l-.2.1a2 2 0 0 0-.7 2.7l.2.4a2 2 0 0 0 2.7.7l.2-.1a2 2 0 0 1 2 0l.4.3a2 2 0 0 1 1 1.7v.2a2 2 0 0 0 2 2h.4a2 2 0 0 0 2-2v-.2a2 2 0 0 1 1-1.7l.4-.3a2 2 0 0 1 2 0l.2.1a2 2 0 0 0 2.7-.7l.2-.4a2 2 0 0 0-.7-2.7l-.2-.1a2 2 0 0 1-1-1.7v-.6a2 2 0 0 1 1-1.7l.2-.1a2 2 0 0 0 .7-2.7l-.2-.4a2 2 0 0 0-2.7-.7l-.2.1a2 2 0 0 1-2 0l-.4-.3a2 2 0 0 1-1-1.7V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></symbol>
+      <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v1a7 7 0 0 1-14 0v-1M12 18v4"/></symbol>
+      <symbol id="i-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></symbol>
+      <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+      <symbol id="i-print" viewBox="0 0 24 24"><path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></symbol>
+      <symbol id="i-edit" viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 1-15.4 6.4L3 16M3 12a9 9 0 0 1 15.4-6.4L21 8M21 3v5h-5M3 21v-5h5"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/></symbol>
+      <symbol id="i-doc" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h6"/></symbol>
+      <symbol id="i-slides" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
+      <symbol id="i-lines" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></symbol>
+      <symbol id="i-left" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></symbol>
+      <symbol id="i-right" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></symbol>
+      <symbol id="i-expand" viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></symbol>
+      <symbol id="i-chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></symbol>
+      <symbol id="i-auto" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></symbol>
+    </defs>
+  </svg>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/" aria-label="{{ app_name }} home">
+        <img class="institution-logo" src="{{ url_for('static', filename='icpac-logo.svg') }}" alt="ICPAC">
+        <span class="brand-name">{{ name_first }}{% if name_rest %} <span>{{ name_rest }}</span>{% endif %}</span>
+      </a>
+      <div class="services" id="services" aria-live="polite"></div>
+      <button class="btn ghost theme-btn" id="themeBtn" type="button" aria-label="Theme: follow system" title="Theme: follow system"><svg class="ic"><use href="#i-auto"/></svg></button>
+      <button class="btn ghost icon-left" id="openTemplate" type="button" aria-label="Report settings"><svg class="ic"><use href="#i-gear"/></svg><span class="btn-label">Report settings</span></button>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <div class="workspace-intro">
+      <p class="workspace-label">CLIMATE SERVICES · MEETING WORKSPACE</p>
+      <ol class="workspace-flow" aria-label="Meeting workflow">
+        <li><span>01</span> Capture</li><li><span>02</span> Transcribe</li><li><span>03</span> Review minutes</li><li><span>04</span> Reuse as slides</li>
+      </ol>
+    </div>
+    <!-- Console --------------------------------------------------------------- -->
+    <section class="console" aria-labelledby="studioTitle">
+      <div class="console-side">
+        <h1 id="studioTitle">Keep the decisions.<br>Carry the work forward.</h1>
+        <p class="lede">Record a Teams or Meet call in English or Kiswahili, up to {{ max_minutes }} minutes. {{ app_name }} writes the report, the slides and the full transcript.</p>
+        <p class="recording-guidance">Let participants know before recording. Check names, decisions and action owners before sharing the AI draft.</p>
+
+        <div class="modes" role="tablist" aria-label="How to add a meeting">
+          <button role="tab" aria-selected="true" aria-controls="liveMode" id="tabLive" class="mode active" type="button"><svg class="ic"><use href="#i-mic"/></svg>Record live</button>
+          <button role="tab" aria-selected="false" aria-controls="uploadMode" id="tabUpload" class="mode" type="button"><svg class="ic"><use href="#i-upload"/></svg>Upload a file</button>
+        </div>
+
+        <form class="setup" id="setupForm" autocomplete="off" onsubmit="return false">
+          <label class="field">
+            <span>Meeting title</span>
+            <input id="title" type="text" maxlength="140" placeholder="Weekly project sync">
+          </label>
+          <fieldset class="field">
+            <legend>Spoken language</legend>
+            <div class="segmented" id="language">
+              <label><input type="radio" name="language" value="en" checked><span><b>EN</b>English</span></label>
+              <label><input type="radio" name="language" value="sw"><span><b>SW</b>Kiswahili</span></label>
+            </div>
+          </fieldset>
+          <label class="field">
+            <span>Write the report in</span>
+            <select id="reportLanguage">
+              <option value="same">Same language as the meeting</option>
+              <option value="en">English</option>
+              <option value="sw">Kiswahili</option>
+            </select>
+          </label>
+        </form>
+
+        <label class="switch live-only">
+          <input type="checkbox" id="includeMic" checked>
+          <span class="track" aria-hidden="true"></span>
+          <span>Include my microphone</span>
+        </label>
+
+        <details class="howto live-only">
+          <summary>How to capture Teams or Google Meet</summary>
+          <ol>
+            <li>Join the meeting in <strong>Chrome or Edge</strong> in another tab (Meet, or Teams on the web).</li>
+            <li>Press the record button, pick the meeting tab, and keep <strong>Also share tab audio</strong> switched on.</li>
+            <li>Leave this tab open. Audio is saved every 15 seconds, so a dropped connection loses very little.</li>
+            <li>Teams desktop app: choose <em>Entire screen</em> and tick <strong>Share system audio</strong> (Windows only).</li>
+          </ol>
+          <p>Recording stops by itself after {{ max_minutes }} minutes. Let the other participants know the meeting is being recorded.</p>
+        </details>
+      </div>
+
+      <div class="console-main">
+        <!-- Live recording: the hour dial -->
+        <div id="liveMode" role="tabpanel" aria-labelledby="tabLive">
+          <div class="dial" id="tape">
+            <canvas id="tapeCanvas" aria-label="The recording so far, drawn around a clock face: meeting audio on the outer ring, your microphone on the inner ring"></canvas>
+            <div class="dial-center">
+              <div class="rec-state" id="recState"><span class="dot"></span><span id="recStateText">Ready</span></div>
+              <div class="clock" id="clock">00:00</div>
+              <div class="clock-sub" id="clockSub">of {{ max_minutes }}:00 available</div>
+              <button class="dial-btn record" id="startBtn" type="button" aria-label="Share meeting tab and start recording"><span class="rec-icon" aria-hidden="true"></span></button>
+              <button class="dial-btn stop" id="stopBtn" type="button" hidden aria-label="Stop and write report"><span class="stop-icon" aria-hidden="true"></span></button>
+              <span class="dial-label" id="dialLabel">Share tab and start</span>
+            </div>
+          </div>
+          <div class="lanes-key" aria-hidden="true">
+            <span class="key meet">Meeting audio</span>
+            <span class="key me">Your microphone</span>
+          </div>
+          <p class="notice" id="liveNotice" role="status"></p>
+          <p class="audio-signal" id="audioSignal" role="status" aria-live="polite">Share a browser tab with audio to begin.</p>
+        </div>
+
+        <!-- Upload -->
+        <div id="uploadMode" role="tabpanel" aria-labelledby="tabUpload" hidden>
+          <label class="dropzone" id="dropzone">
+            <input type="file" id="fileInput" accept=".json,.webm,.ogg,.wav,.mp3,.m4a,.mp4,.flac,.aac,audio/*,video/mp4,application/json">
+            <span class="drop-icon" aria-hidden="true"><svg class="ic"><use href="#i-upload"/></svg></span>
+            <span class="drop-title">Drop a recording or saved transcript JSON here</span>
+            <span class="drop-sub" id="dropSub">MP3, M4A, WAV, WebM or MP4, up to {{ max_minutes }} minutes</span>
+          </label>
+          <div class="upload-actions">
+            <button class="btn primary" id="uploadBtn" type="button" disabled>Transcribe and write report</button>
+          </div>
+          <p class="notice" id="uploadNotice" role="status"></p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Library ------------------------------------------------------------ -->
+    <section class="library" aria-label="Meetings">
+      <aside class="list-pane">
+        <h2>Meetings</h2>
+        <ul class="session-list" id="sessionList"></ul>
+        <p class="empty" id="listEmpty">Meetings you record or upload will appear here.</p>
+      </aside>
+
+      <article class="detail card" id="detail" aria-live="polite">
+        <div class="detail-empty" id="detailEmpty">
+          <svg class="ic big" aria-hidden="true"><use href="#i-doc"/></svg>
+          <p>Pick a meeting to read its report, flip through its slides or search the transcript.</p>
+        </div>
+
+        <div id="detailBody" hidden>
+          <header class="detail-head">
+            <input class="detail-title" id="detailTitle" aria-label="Meeting title">
+            <p class="detail-meta" id="detailMeta"></p>
+          </header>
+
+          <ol class="pipeline" id="pipeline" aria-label="Processing progress">
+            <li data-step="audio"><span class="pip"></span><span>Audio saved</span></li>
+            <li data-step="transcript"><span class="pip"></span><span>Transcribed</span></li>
+            <li data-step="report"><span class="pip"></span><span>Report and slides</span></li>
+          </ol>
+          <div class="progress" id="progressWrap" hidden>
+            <div class="bar"><div id="progressBar"></div></div>
+            <span id="progressText"></span>
+          </div>
+          <div class="alert" id="errorBox" hidden>
+            <p id="errorText"></p>
+            <div class="alert-actions">
+              <button class="btn small" id="retryBtn" type="button">Retry</button>
+              <button class="btn small ghost" id="finishOrphanBtn" type="button" hidden>Process what was recorded</button>
+            </div>
+          </div>
+
+          <div class="detail-bar">
+            <div class="dtabs" role="tablist" aria-label="Meeting outputs">
+              <button role="tab" class="dtab active" data-tab="report" aria-selected="true" type="button"><svg class="ic"><use href="#i-doc"/></svg>Report</button>
+              <button role="tab" class="dtab" data-tab="slides" aria-selected="false" type="button"><svg class="ic"><use href="#i-slides"/></svg>Slides</button>
+              <button role="tab" class="dtab" data-tab="transcript" aria-selected="false" type="button"><svg class="ic"><use href="#i-lines"/></svg>Transcript</button>
+            </div>
+            <div class="menu" id="downloadMenu">
+              <button class="btn small icon-left" id="downloadToggle" type="button" aria-haspopup="true" aria-expanded="false"><svg class="ic"><use href="#i-download"/></svg>Download<svg class="ic chev"><use href="#i-chev"/></svg></button>
+              <div class="menu-panel" id="downloadPanel" role="menu" hidden>
+                <p class="menu-group">Report</p>
+                <a role="menuitem" data-dl="report.docx" href="#"><span>Word document</span><small>.docx</small></a>
+                <button role="menuitem" data-action="print-report" type="button"><span>PDF</span><small>.pdf</small></button>
+                <a role="menuitem" data-dl="report.html" href="#"><span>Web page</span><small>.html</small></a>
+                <a role="menuitem" data-dl="report.md" href="#"><span>Markdown</span><small>.md</small></a>
+                <a role="menuitem" data-dl="report.txt" href="#"><span>Plain text</span><small>.txt</small></a>
+                <p class="menu-group">Slides</p>
+                <a role="menuitem" data-dl="slides.pptx" href="#"><span>PowerPoint</span><small>.pptx</small></a>
+                <button role="menuitem" data-action="print-slides" type="button"><span>PDF slides</span><small>.pdf</small></button>
+                <p class="menu-group">Transcript</p>
+                <a role="menuitem" data-dl="transcript.docx" href="#"><span>Word document</span><small>.docx</small></a>
+                <a role="menuitem" data-dl="transcript.txt" href="#"><span>Plain text</span><small>.txt</small></a>
+                <a role="menuitem" data-dl="transcript.srt" href="#"><span>Subtitles</span><small>.srt</small></a>
+                <a role="menuitem" data-dl="transcript.vtt" href="#"><span>Web subtitles</span><small>.vtt</small></a>
+                <a role="menuitem" data-dl="transcript.json" href="#"><span>Data</span><small>.json</small></a>
+                <p class="menu-group">Recording</p>
+                <a role="menuitem" data-dl="audio" href="#"><span>Original audio</span><small id="audioExt">.webm</small></a>
+              </div>
+            </div>
+          </div>
+
+          <section class="tab-panel" id="panel-report">
+            <div class="toolbar">
+              <button class="btn small icon-left" id="copyReport" type="button"><svg class="ic"><use href="#i-copy"/></svg>Copy</button>
+              <button class="btn small icon-left" id="printReport" type="button"><svg class="ic"><use href="#i-print"/></svg>Save as PDF</button>
+              <button class="btn small icon-left" id="editReport" type="button"><svg class="ic"><use href="#i-edit"/></svg>Edit</button>
+              <button class="btn small ghost icon-left" id="regenReport" type="button"><svg class="ic"><use href="#i-refresh"/></svg>Rewrite report</button>
+            </div>
+            <div class="paper">
+              <div class="report" id="report"></div>
+              <textarea class="report-editor" id="reportEditor" hidden aria-label="Edit report Markdown"></textarea>
+            </div>
+          </section>
+
+          <section class="tab-panel" id="panel-slides" hidden>
+            <div class="deck" id="deck" tabindex="0" aria-roledescription="slide deck" aria-label="Meeting slides. Use the arrow keys to move between slides.">
+              <div class="stage" id="stage"></div>
+              <div class="deck-bar">
+                <button class="btn small iconbtn" id="prevSlide" type="button" aria-label="Previous slide"><svg class="ic"><use href="#i-left"/></svg></button>
+                <span class="deck-count" id="slideCount">1 / 1</span>
+                <button class="btn small iconbtn" id="nextSlide" type="button" aria-label="Next slide"><svg class="ic"><use href="#i-right"/></svg></button>
+                <span class="spacer"></span>
+                <button class="btn small ghost icon-left" id="rebuildSlides" type="button"><svg class="ic"><use href="#i-refresh"/></svg>Update from report</button>
+                <a class="btn small icon-left" id="pptxLink" href="#"><svg class="ic"><use href="#i-download"/></svg>PowerPoint</a>
+                <button class="btn small iconbtn" id="fullscreenSlides" type="button" aria-label="Present full screen"><svg class="ic"><use href="#i-expand"/></svg></button>
+              </div>
+            </div>
+          </section>
+
+          <p class="notice" id="reportReview" role="note" hidden></p>
+          <section class="tab-panel" id="panel-transcript" hidden>
+            <div class="toolbar">
+              <audio id="player" controls preload="none"></audio>
+            </div>
+            <ol class="transcript" id="transcript"></ol>
+          </section>
+
+          <footer class="detail-foot">
+            <button class="btn small danger icon-left" id="deleteBtn" type="button"><svg class="ic"><use href="#i-trash"/></svg>Delete meeting</button>
+          </footer>
+        </div>
+      </article>
+    </section>
+  </main>
+
+  <!-- every slide, one per page, used only when printing the slides to PDF -->
+  <div class="slides-print" id="slidesPrint" aria-hidden="true"></div>
+
+  <!-- Settings dialog -->
+  <dialog id="templateDialog" aria-labelledby="templateTitle">
+    <form method="dialog" class="dialog-body">
+      <h2 id="templateTitle">Report settings</h2>
+      <div class="stabs" role="tablist">
+        <button role="tab" class="stab-btn active" data-stab="model" aria-selected="true" type="button">AI model</button>
+        <button role="tab" class="stab-btn" data-stab="vocab" aria-selected="false" type="button">Vocabulary</button>
+        <button role="tab" class="stab-btn" data-stab="template" aria-selected="false" type="button">Template</button>
+        <button role="tab" class="stab-btn" data-stab="instructions" aria-selected="false" type="button">Instructions</button>
+        <button role="tab" class="stab-btn" data-stab="fixed" aria-selected="false" type="button">Header and footer</button>
+      </div>
+
+      <section class="stab" data-stab-panel="model">
+        <p class="hint" id="writerDescription">Loading the configured report provider…</p>
+        <div class="model-choices" role="radiogroup" aria-label="AI model">
+          <label class="model-choice"><input type="radio" name="modelPreset" value="">
+            <span><b>Provider default</b><small id="defaultModelName">The configured server model</small><em>Uses the provider configured for this application.</em></span></label>
+          <label class="model-choice"><input type="radio" name="modelPreset" value="google/gemini-2.5-pro">
+            <span><b>Smart</b><small>google/gemini-2.5-pro</small><em>Stronger reasoning on long meetings with many speakers.</em></span></label>
+          <label class="model-choice"><input type="radio" name="modelPreset" value="anthropic/claude-sonnet-4.5">
+            <span><b>Best writing</b><small>anthropic/claude-sonnet-4.5</small><em>The most polished reports. Costs the most.</em></span></label>
+          <label class="model-choice"><input type="radio" name="modelPreset" value="custom">
+            <span><b>Other</b><small>Any model name from openrouter.ai/models</small>
+            <input id="modelInput" type="text" placeholder="e.g. openai/gpt-4.1" aria-label="OpenRouter model name"></span></label>
+        </div>
+      </section>
+
+      <section class="stab" data-stab-panel="vocab" hidden>
+        <p class="hint">Names, places, acronyms and technical terms that come up in your meetings, one per line. Whisper uses them to spell what it hears, and the report keeps the same spelling.</p>
+        <textarea id="vocabText" class="short" spellcheck="false" placeholder="Northwind Institute&#10;Dr. Wanjiru&#10;M-Pesa&#10;Shamba Bora project"></textarea>
+      </section>
+
+      <section class="stab" data-stab-panel="template" hidden>
+        <p class="hint">The model keeps these headings, order and tables, and replaces the guidance under each heading with what was said. <code>{{ '{{title}}' }}</code>, <code>{{ '{{date}}' }}</code> and <code>{{ '{{language}}' }}</code> are filled in for you.</p>
+        <textarea id="templateText" class="mono" spellcheck="false"></textarea>
+        <button class="btn small ghost" id="resetTemplate" type="button">Restore default template</button>
+      </section>
+
+      <section class="stab" data-stab-panel="instructions" hidden>
+        <p class="hint">Extra guidance for the AI writing the report and slides.</p>
+        <textarea id="instructionsText" class="short" placeholder="Use a formal tone. Keep the summary under 100 words. Refer to participants by their role."></textarea>
+      </section>
+
+      <section class="stab" data-stab-panel="fixed" hidden>
+        <p class="hint">Added word for word to every report, without passing through the AI. Markdown and <code>{{ '{{title}}' }}</code> / <code>{{ '{{date}}' }}</code> work here too.</p>
+        <label class="field"><span>Header, at the top of every report</span>
+          <textarea id="headerText" class="tiny" placeholder="**Northwind Institute: minutes of {{ '{{title}}' }}**"></textarea></label>
+        <label class="field"><span>Footer, at the end of every report</span>
+          <textarea id="footerText" class="tiny" placeholder="Confidential. For internal use only."></textarea></label>
+      </section>
+
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button class="btn ghost" value="cancel" type="submit">Cancel</button>
+        <button class="btn primary" id="saveTemplate" type="button">Save settings</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="{{ url_for('static', filename='vendor/marked.min.js') }}"></script>
+  <script src="{{ url_for('static', filename='vendor/purify.min.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/capture.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+.env
+data/
+__pycache__/
+.pytest_cache/
+
+*.before-local
+
+.env
+data/
+.venv/
+venv/
+*.before-local
+*.log
+*.pyc
+
+test_key.ps1
