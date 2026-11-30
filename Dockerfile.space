@@ -8,7 +8,8 @@ ENV UV_PYTHON_INSTALL_DIR=/opt/python
 RUN uv python install 3.11 && uv venv --python 3.11 /opt/venv
 ENV PATH=/opt/venv/bin:$PATH
 COPY requirements.txt /tmp/requirements.txt
-RUN uv pip install --python /opt/venv/bin/python -r /tmp/requirements.txt faster-whisper==1.2.1
+COPY constraints.txt /tmp/constraints.txt
+RUN uv pip install --python /opt/venv/bin/python -r /tmp/requirements.txt -c /tmp/constraints.txt faster-whisper==1.2.1
 RUN mkdir -p /home/user/app && chown -R 1000:1000 /home/user
 USER 1000:1000
 WORKDIR /home/user/app
@@ -29,9 +30,10 @@ ENV HOME=/home/user \
     OLLAMA_BASE_URL=http://127.0.0.1:8081/v1 \
     OLLAMA_MODEL=local-qwen \
     LOCAL_MODEL_LABEL="Qwen on this Space (CPU)" \
-    MAX_RECORDING_MINUTES=180 \
+    MAX_RECORDING_MINUTES=60 \
     TRANSCRIBE_PARALLEL=1 \
-    HOSTED_EPHEMERAL=1
+    HOSTED_EPHEMERAL=1 \
+    GENERATE_AI_SLIDES=0
 EXPOSE 7860
 ENTRYPOINT []
 HEALTHCHECK CMD curl -f http://127.0.0.1:7860/health || exit 1

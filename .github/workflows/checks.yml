@@ -1,0 +1,33 @@
+name: Checks
+on: [push, pull_request]
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: pip install -r requirements.txt -c constraints.txt pytest==9.2.0
+      - run: python -m pytest -q
+      - run: node --test tests/*.test.cjs
+      - run: pip install playwright==1.65.2
+      - run: playwright install --with-deps chromium
+      - run: python tests/browser_smoke.py
+      - run: python build_frontend.py
+        env:
+          MEETING_API_BASE: https://backend.example.com
+      - run: docker build -t meeting-check .
+      - name: Container smoke test
+        run: |
+          docker run -d --name meeting-check -p 8000:8000 -e APP_ACCESS_TOKEN=ci-only-secret-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx meeting-check
+          for attempt in $(seq 1 30); do
+            if curl --fail http://localhost:8000/health; then exit 0; fi
+            sleep 2
+          done
+          docker logs meeting-check
+          exit 1

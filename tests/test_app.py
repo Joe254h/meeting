@@ -82,7 +82,7 @@ def wait_done(client, sid, timeout=60):
 @pytest.fixture()
 def env(tmp_path):
     t, w = FakeTranscriber(), FakeWriter()
-    app = create_app(tmp_path / "data", transcriber=t, writer=w)
+    app = create_app(tmp_path / "data", transcriber=t, writer=w, allow_unauthenticated=True)
     return app.test_client(), t, w, tmp_path
 
 
@@ -155,7 +155,7 @@ def test_upload_flow_and_custom_template(env):
 
 def test_report_failure_can_be_retried_without_retranscribing(tmp_path):
     t, w = FakeTranscriber(), FakeWriter(fail=True)
-    client = create_app(tmp_path / "d", transcriber=t, writer=w).test_client()
+    client = create_app(tmp_path / "d", transcriber=t, writer=w, allow_unauthenticated=True).test_client()
     wav = tmp_path / "a.wav"
     make_audio(wav, 10, ("-c:a", "pcm_s16le"))
     with open(wav, "rb") as fh:
@@ -255,7 +255,7 @@ def test_pieces_are_transcribed_in_parallel_and_kept_in_order(tmp_path, monkeypa
             return [services.Segment(1.0, 2.0, f"piece {idx}")]
 
     t = SlowParallel()
-    client = create_app(tmp_path / "d", transcriber=t, writer=FakeWriter()).test_client()
+    client = create_app(tmp_path / "d", transcriber=t, writer=FakeWriter(), allow_unauthenticated=True).test_client()
     mp3 = tmp_path / "m.mp3"
     make_audio(mp3, 300, ("-c:a", "libmp3lame", "-b:a", "32k"))
     with open(mp3, "rb") as fh:
@@ -561,7 +561,9 @@ def test_model_saved_in_settings_is_used_and_prompt_is_smart(env):
     system = writer.messages[0]["content"]
     assert "DECIDED" in system and "[mm:ss]" in system and "Kiswahili" in system
     import time as _t
-    assert _t.strftime("%A", _t.localtime(s["created_at"])) in system
+    # Historical uploads must not inherit the upload day's date.
+    assert "actual meeting date is unknown" in system
+    assert "Never resolve relative dates" in system
 
 
 def test_transcript_import_skips_audio_and_preserves_segments(env):

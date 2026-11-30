@@ -54,6 +54,7 @@
       </a>
       <div class="services" id="services" aria-live="polite"></div>
       <button class="btn ghost theme-btn" id="themeBtn" type="button" aria-label="Theme: follow system" title="Theme: follow system"><svg class="ic"><use href="#i-auto"/></svg></button>
+      <button class="btn ghost" id="signOut" type="button">Sign out</button>
       <button class="btn ghost icon-left" id="openTemplate" type="button" aria-label="Report settings"><svg class="ic"><use href="#i-gear"/></svg><span class="btn-label">Report settings</span></button>
     </div>
   </header>
@@ -141,6 +142,9 @@
 
         <!-- Upload -->
         <div id="uploadMode" role="tabpanel" aria-labelledby="tabUpload" hidden>
+          <label class="field"><span>When did this meeting take place? (optional, your local timezone)</span>
+            <input type="datetime-local" id="meetingDate">
+          </label>
           <label class="dropzone" id="dropzone">
             <input type="file" id="fileInput" accept=".json,.webm,.ogg,.wav,.mp3,.m4a,.mp4,.flac,.aac,audio/*,video/mp4,application/json">
             <span class="drop-icon" aria-hidden="true"><svg class="ic"><use href="#i-upload"/></svg></span>
@@ -330,6 +334,18 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+  <dialog id="accessDialog" aria-labelledby="accessTitle">
+    <form id="accessForm">
+      <h2 id="accessTitle">Sign in to your workspace</h2>
+      <p>Enter the workspace access token supplied by your administrator.</p>
+      <label class="field"><span>Access token</span><input id="accessToken" type="password" autocomplete="off" required></label>
+      <p id="accessError" role="alert"></p>
+      <button class="btn primary" type="submit">Sign in</button>
+    </form>
+  </dialog>
+
+  <script src="/runtime-config.js"></script>
+  <script src="{{ url_for('static', filename='js/client.js') }}"></script>
   <script src="{{ url_for('static', filename='vendor/marked.min.js') }}"></script>
   <script src="{{ url_for('static', filename='vendor/purify.min.js') }}"></script>
   <script src="{{ url_for('static', filename='js/capture.js') }}"></script>

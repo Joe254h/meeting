@@ -9,6 +9,7 @@ import re
 import xml.etree.ElementTree as ET
 
 import markdown as mdlib
+import nh3
 
 INK = (0x1B, 0x17, 0x30)
 MUTED = (0x5B, 0x66, 0x80)
@@ -24,6 +25,13 @@ FONT = "Segoe UI"
 
 def md_to_html(md: str) -> str:
     return mdlib.markdown(md or "", extensions=["tables", "sane_lists", "nl2br"], output_format="xhtml")
+
+
+def safe_report_html(raw: str) -> str:
+    return nh3.clean(raw, tags={"p", "br", "h1", "h2", "h3", "h4", "h5", "h6", "strong", "b",
+                              "em", "i", "code", "pre", "blockquote", "ul", "ol", "li", "hr",
+                              "table", "thead", "tbody", "tr", "th", "td", "a"},
+                     attributes={"a": {"href", "title"}}, url_schemes={"https", "http", "mailto"})
 
 
 def md_to_text(md: str) -> str:
@@ -92,7 +100,7 @@ th {{ background:var(--soft); }}
 
 
 def report_html(title: str, meta_line: str, md: str, lang: str = "en") -> str:
-    return HTML_PAGE.format(title=htmllib.escape(title), meta=htmllib.escape(meta_line), body=md_to_html(md),
+    return HTML_PAGE.format(title=htmllib.escape(title), meta=htmllib.escape(meta_line), body=safe_report_html(md_to_html(md)),
                             lang=lang)
 
 
@@ -289,7 +297,8 @@ def transcript_vtt(segments: list[dict]) -> str:
 
 
 def transcript_json(meta: dict, segments: list[dict]) -> str:
-    keep = {k: meta.get(k) for k in ("id", "title", "language", "created_at", "duration_seconds")}
+    keep = {k: meta.get(k) for k in ("id", "title", "language", "created_at", "duration_seconds",
+                                  "meeting_started_at", "timezone", "report_language")}
     return json.dumps({"meeting": keep, "segments": segments}, ensure_ascii=False, indent=2)
 
 

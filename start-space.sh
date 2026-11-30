@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-if [ "${REPORT_PROVIDER:-ollama}" = "hf_gpu" ]; then
+if [ "${REPORT_PROVIDER:-ollama}" != "ollama" ]; then
   exec gunicorn --bind "0.0.0.0:${PORT:-7860}" --workers 1 --threads 8 --timeout 1800 app:app
 fi
 # Both processes remain inside the same CPU Basic Space. No external inference API.

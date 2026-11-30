@@ -1,0 +1,14 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "python3 -m pip install -r requirements.frontend.txt -c constraints.txt",
+  "buildCommand": "python3 build_frontend.py",
+  "outputDirectory": "public",
+  "headers": [
+    {"source": "/(.*)", "headers": [
+      {"key": "X-Content-Type-Options", "value": "nosniff"},
+      {"key": "Referrer-Policy", "value": "no-referrer"}
+    ]},
+    {"source": "/runtime-config.js", "headers": [{"key": "Cache-Control", "value": "no-store"}]}
+  ]
+}

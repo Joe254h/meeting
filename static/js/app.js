@@ -29,7 +29,11 @@ try { localStorage.removeItem("kikao.model"); } catch (_) { /* storage blocked *
 // ---------------------------------------------------------------- helpers
 
 async function api(path, opts = {}) {
-  const res = await fetch(path, opts);
+  let res = await MeetingAPI.fetch(path, opts);
+  if (res.status === 401) {
+    await signIn();
+    res = await MeetingAPI.fetch(path, opts);
+  }
   let body = null;
   try { body = await res.json(); } catch (_) { /* non-JSON */ }
   if (!res.ok) {
@@ -39,6 +43,33 @@ async function api(path, opts = {}) {
     throw err;
   }
   return body;
+}
+
+let loginPending = null;
+function signIn() {
+  if (loginPending) return loginPending;
+  const dialog = $("#accessDialog");
+  dialog.showModal();
+  $("#accessToken").focus();
+  loginPending = new Promise((resolve) => {
+    $("#accessForm").onsubmit = async (event) => {
+      event.preventDefault();
+      MeetingAPI.setToken($("#accessToken").value.trim());
+      try {
+        const response = await MeetingAPI.fetch("/api/config");
+        if (!response.ok) throw new Error(response.status === 401 ? "That access token is not valid." : "The backend is unavailable. Try again.");
+        $("#accessToken").value = "";
+        $("#accessError").textContent = "";
+        dialog.close();
+        loginPending = null;
+        resolve();
+      } catch (error) {
+        MeetingAPI.setToken("");
+        $("#accessError").textContent = error.message;
+      }
+    };
+  });
+  return loginPending;
 }
 
 function toast(msg) {
@@ -76,6 +107,7 @@ function formValues() {
     title: $("#title").value.trim(),
     language: document.querySelector('input[name="language"]:checked').value,
     report_language: $("#reportLanguage").value,
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
   };
 }
 
@@ -126,6 +158,7 @@ async function loadConfig() {
   $("#writerDescription").textContent = external
     ? "OpenRouter writes the report and slides using your selected model. Provider credits apply."
     : `${c.writer.label}: ${c.writer.model}. No OpenRouter request or paid fallback is used. Long transcripts are summarized in stages; review the draft against the transcript.`;
+  if (["gemini", "groq"].includes(c.writer.backend)) $("#writerDescription").textContent = `Reports use ${c.writer.model} directly through ${c.writer.label}. Provider API charges apply. The administrator selects the model on the backend. Review every draft against the transcript.`;
   for (const input of $$('input[name="modelPreset"]')) {
     if (input.value) {input.disabled = !external; input.closest("label").hidden = !external;}
   }
@@ -410,7 +443,7 @@ async function sendChunk(rec, seq, blob) {
       }
       return true;
     } catch (e) {
-      if (e.status === 404 || e.status === 409 || rec.abandon) {
+      if (e.status === 400 || e.status === 404 || e.status === 409 || e.status === 413 || rec.abandon) {
         rec.pending--;
         rec.lost = (rec.lost || 0) + 1;
         return false;
@@ -540,7 +573,10 @@ function uploadFile() {
   const btn = $("#uploadBtn");
   btn.disabled = true;
   const xhr = new XMLHttpRequest();
-  xhr.open("POST", imported ? "/api/sessions/import-transcript" : "/api/sessions/upload");
+  if ($("#meetingDate").value) fd.append("meeting_started_at", $("#meetingDate").value);
+  if (!imported || $("#meetingDate").value) fd.append("timezone", Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+  xhr.open("POST", MeetingAPI.url(imported ? "/api/sessions/import-transcript" : "/api/sessions/upload"));
+  if (MeetingAPI.token()) xhr.setRequestHeader("Authorization", "Bearer " + MeetingAPI.token());
   xhr.upload.onprogress = (e) => {
     if (e.lengthComputable) setNotice(notice, `Uploading… ${Math.round((e.loaded / e.total) * 100)}%`);
   };
@@ -708,9 +744,11 @@ function renderTranscript(s) {
   const ol = $("#transcript");
   ol.innerHTML = "";
   const player = $("#player");
-  const src = s.has_audio ? `/api/sessions/${s.id}/audio` : "";
-  if (player.dataset.src !== src) {
-    player.dataset.src = src;
+  const src = s.has_audio ? MeetingAPI.media(`/api/sessions/${s.id}/audio`, s) : "";
+  const sourceKey = s.has_audio ? s.id : "";
+  if (player.dataset.src !== sourceKey) {
+    player.dataset.src = sourceKey;
+    player.dataset.issued = String(Date.now());
     if (src) player.src = src; else player.removeAttribute("src");
   }
   if (!s.transcript) {
@@ -890,14 +928,15 @@ function updateDownloads(s) {
   for (const a of $$("[data-dl]")) {
     const key = a.dataset.dl;
     const what = key.split(".")[0];
-    a.href = key === "audio" ? `/api/sessions/${s.id}/audio?download=1` : `/api/sessions/${s.id}/download/${key}`;
+    const path = key === "audio" ? `/api/sessions/${s.id}/audio?download=1` : `/api/sessions/${s.id}/download/${key}`;
+    a.href = MeetingAPI.media(path, s);
     a.toggleAttribute("aria-disabled", !has[what]);
     a.tabIndex = has[what] ? 0 : -1;
   }
   for (const b of $$("[data-action]")) b.disabled = !s.report;
   $("#audioExt").textContent = s.audio_ext || ".webm";
   $("#downloadToggle").disabled = !(has.report || has.transcript || has.audio);
-  $("#pptxLink").href = `/api/sessions/${s.id}/download/slides.pptx`;
+  $("#pptxLink").href = MeetingAPI.media(`/api/sessions/${s.id}/download/slides.pptx`, s);
 }
 
 function toggleMenu(open) {
@@ -1133,6 +1172,34 @@ $("#themeBtn").addEventListener("click", () => {
   const next = THEMES[(THEMES.indexOf(currentTheme()) + 1) % THEMES.length];
   applyTheme(next);
   toast(THEME_INFO[next].label.replace("Theme: ", "Theme set to "));
+});
+$("#signOut").addEventListener("click", () => { MeetingAPI.setToken(""); location.reload(); });
+$("#accessDialog").addEventListener("cancel", (event) => event.preventDefault());
+// Refresh expiring, scoped download links immediately before use.
+for (const anchor of $$("[data-dl], #pptxLink")) {
+  anchor.addEventListener("click", async (event) => {
+    if (anchor.hasAttribute("aria-disabled")) { event.preventDefault(); return; }
+    event.preventDefault();
+    const s = state.selected;
+    if (!s) return;
+    try {
+      const fresh = await api(`/api/sessions/${s.id}`);
+      const key = anchor.dataset.dl || "slides.pptx";
+      const path = key === "audio" ? `/api/sessions/${s.id}/audio?download=1` : `/api/sessions/${s.id}/download/${key}`;
+      location.assign(MeetingAPI.media(path, fresh));
+    } catch (error) { toast(error.message); }
+  });
+}
+$("#player").addEventListener("play", async () => {
+  const player = $("#player");
+  if (!state.selected || Date.now() - Number(player.dataset.issued || 0) < 3000000) return;
+  const position = player.currentTime;
+  try {
+    const fresh = await api(`/api/sessions/${state.selected.id}`);
+    player.dataset.issued = String(Date.now());
+    player.addEventListener("loadedmetadata", () => { player.currentTime = position; player.play().catch(() => {}); }, {once: true});
+    player.src = MeetingAPI.media(`/api/sessions/${fresh.id}/audio`, fresh);
+  } catch (error) { toast(error.message); }
 });
 matchMedia("(prefers-color-scheme: light)").addEventListener?.("change", () => applyTheme(currentTheme()));
 applyTheme(currentTheme());

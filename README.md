@@ -1,6 +1,8 @@
 # ICPAC Minutes: meeting recorder and report writer
 
-ICPAC Minutes records a Microsoft Teams or Google Meet meeting from your browser for up to one hour. It transcribes the recording with OpenAI Whisper in **English or Kiswahili**, then has an LLM on OpenRouter turn the transcript into a report in your chosen format.
+ICPAC Minutes records a Microsoft Teams or Google Meet meeting from your browser for up to one hour. It transcribes the recording with Whisper in **English or Kiswahili**, then uses a configured LLM provider to write the report. Direct Groq and Gemini APIs, OpenRouter, local Ollama and an independently hosted private GPU worker are supported.
+
+**Deployment:** see [DEPLOYMENT.md](DEPLOYMENT.md) for the Vercel frontend, persistent backend, authentication, backup and provider configuration. The whole Flask app must not be deployed as a Vercel Function. [OPERATING_PLAN.md](OPERATING_PLAN.md) explains model selection, costs and rollout.
 
 ## How it works
 
@@ -63,10 +65,12 @@ With an NVIDIA GPU, turbo runs many times faster than real time.
 ## Run locally
 
 ```bash
-cd meeting-recorder
+git clone https://github.com/Joe254h/meeting.git
+cd meeting
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+pip install -r requirements.txt -c constraints.txt
 cp .env.example .env        # then paste your keys into .env
+python -c "import secrets; print(secrets.token_urlsafe(32))"  # save as APP_ACCESS_TOKEN in .env
 python app.py               # http://localhost:8000
 ```
 
@@ -100,11 +104,11 @@ The browser can capture audio only from one of its own tabs, or from the whole s
 ## Deploy
 
 ```bash
-docker build -t icpac-minutes meeting-recorder
-docker run -p 8000:8000 --env-file meeting-recorder/.env -v icpac-minutes-data:/home/user/app/data icpac-minutes
+docker build -t icpac-minutes .
+docker run -p 127.0.0.1:8000:8000 --env-file .env -v icpac-minutes-data:/home/user/app/data icpac-minutes
 ```
 
-Put it behind HTTPS, which screen capture requires. Keep a single gunicorn worker, because jobs run in a background thread inside it. There is no login, so don't expose it publicly without adding authentication in front of it.
+Put it behind HTTPS, which screen capture requires. Keep a single gunicorn worker: one bounded worker queue runs inside that process and persists pending job records to the data volume. A required workspace access token protects all meeting APIs; everyone holding it shares the same trusted workspace. Individual accounts and per-user meeting ownership are not implemented. API keys remain server-side. Use `.dockerignore` to exclude secrets and recordings from images.
 
 ## Tests
 
@@ -126,11 +130,7 @@ no paid API fallback. Tell participants before recording and review generated dr
 ## Downloaded models and Hugging Face hosting
 
 The hosted deployment is at https://huggingface.co/spaces/joe254h/icpac-rapporteur
-and requires the owner's Hugging Face access. It runs both downloaded models
-inside a private CPU Basic Docker Space. The model server is bound to loopback;
-only the application port is exposed. See `Dockerfile.space`, `start-space.sh`
-and `README.space.md`. CPU processing is slower than GPU inference. No paid
-hardware or external inference credit is enabled by this configuration.
+and requires the owner's Hugging Face access. `Dockerfile.space` defaults to a CPU web application calling a separate private ZeroGPU worker for both inference stages. That worker must be deployed separately; its implementation is not included here. `README.space.md` describes its expected contract. Alternatively configure `TRANSCRIBER=groq` and `REPORT_PROVIDER=groq` or `gemini` to avoid maintaining that worker. The Ollama-compatible CPU mode starts the bundled llama.cpp server only when `REPORT_PROVIDER=ollama`.
 
 To use the same provider locally, install faster-whisper and Ollama, download
 `hf.co/unsloth/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M`, then set in your server `.env`:
@@ -154,6 +154,4 @@ that JSON under **Upload a file** in the target app. The app imports its timesta
 and text and generates a report without repeating speech recognition. It does not
 include the original audio or turn a transcript import into an audio backup.
 
-The hosted Space currently uses ephemeral storage. Download important recordings,
-transcripts and reports before restarts or sleep. Persistent storage is a separate
-deployment requirement; the laptop's existing meeting files are not migrated.
+The default hosted configuration uses ephemeral storage. Configure and verify a durable `DATA_DIR` volume before using it as an archive. Use `backup_data.py` with the server stopped to create checksummed backups and test restoration. Existing laptop or Space data is not automatically migrated. Set the actual meeting date when uploading historical audio; imported transcript JSON retains its original meeting date and timezone.

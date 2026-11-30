@@ -14,7 +14,9 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
 
-from flask import Flask, Response, jsonify, render_template, request, send_file  # noqa: E402
+from flask import Flask, Request, Response, jsonify, render_template, request, send_file  # noqa: E402
+from werkzeug.exceptions import BadRequest  # noqa: E402
+from security import install_security  # noqa: E402
 
 import exports  # noqa: E402
 import services  # noqa: E402
@@ -26,8 +28,21 @@ UPLOAD_EXTENSIONS = {".webm", ".ogg", ".wav", ".mp3", ".m4a", ".mp4", ".flac", "
 CHUNK_LIMIT = 8 * 1024 * 1024
 
 
-def create_app(data_dir: Path | None = None, transcriber=None, writer=None) -> Flask:
+class LimitedRequest(Request):
+    @property
+    def max_content_length(self):
+        if self.path.startswith("/api/sessions/") and self.path.endswith("/chunk"):
+            return CHUNK_LIMIT
+        if self.is_json:
+            return 1024 * 1024
+        return super().max_content_length
+
+
+def create_app(data_dir: Path | None = None, transcriber=None, writer=None, *,
+               access_token=None, allow_unauthenticated=False) -> Flask:
     app = Flask(__name__)
+    app.request_class = LimitedRequest
+    media_token = install_security(app, access_token, allow_unauthenticated)
     # Local updates must refresh cached templates and static URLs after a reload.
     app.config["TEMPLATES_AUTO_RELOAD"] = True
 
@@ -58,6 +73,7 @@ def create_app(data_dir: Path | None = None, transcriber=None, writer=None) -> F
         out["has_transcript"] = (store.dir(sid) / "transcript.json").exists()
         out["has_report"] = (store.dir(sid) / "report.md").exists()
         out["has_slides"] = (store.dir(sid) / "slides.json").exists()
+        out["media_token"] = media_token(sid)
         return out
 
     def get_or_404(sid: str):
@@ -65,6 +81,26 @@ def create_app(data_dir: Path | None = None, transcriber=None, writer=None) -> F
             return store.load(sid), None
         except KeyError:
             return None, (jsonify({"error": "That meeting no longer exists."}), 404)
+
+    def meeting_fields(body, fallback=None):
+        started = body.get("meeting_started_at", fallback)
+        zone = body.get("timezone", "UTC")
+        try:
+            return services.validate_meeting_time(started, zone)
+        except ValueError as exc:
+            raise BadRequest(str(exc)) from exc
+
+    @app.errorhandler(services.JobBusyError)
+    def busy_job(error):
+        return jsonify(error=str(error)), 409
+
+    @app.errorhandler(services.QueueLimitError)
+    def full_queue(error):
+        return jsonify(error=str(error)), 429
+
+    @app.errorhandler(services.StorageLimitError)
+    def storage_full(error):
+        return jsonify(error=str(error)), 413
 
     # pages --------------------------------------------------------------------
     @app.get("/")
@@ -81,6 +117,10 @@ def create_app(data_dir: Path | None = None, transcriber=None, writer=None) -> F
         return jsonify({"ok": True, "ui_version": "forecast-desk-audio-v2",
                         "report_provider": getattr(processor.writer, "name", "configured"),
                         "report_model_ready": processor.writer.ready})
+
+    @app.get("/runtime-config.js")
+    def runtime_config():
+        return Response("window.MEETING_API_BASE = '';", mimetype="application/javascript")
 
     # config -------------------------------------------------------------------
     @app.get("/api/config")
@@ -137,8 +177,9 @@ def create_app(data_dir: Path | None = None, transcriber=None, writer=None) -> F
     def create_session():
         body = request.get_json(silent=True) or {}
         try:
+            started, zone = meeting_fields(body, services.time.time())
             meta = store.create(body.get("title", ""), body.get("language", ""),
-                                body.get("report_language", "same"), "live")
+                                body.get("report_language", "same"), "live", started, zone)
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
         return jsonify(public(meta)), 201
@@ -151,18 +192,30 @@ def create_app(data_dir: Path | None = None, transcriber=None, writer=None) -> F
         ext = Path(file.filename).suffix.lower()
         if ext not in UPLOAD_EXTENSIONS:
             return jsonify({"error": "Upload a .webm, .wav, .mp3, .m4a, .mp4, .ogg, .flac or .aac file."}), 400
+        file.stream.seek(0, 2)
+        size = file.stream.tell()
+        file.stream.seek(0)
+        if size > int(os.environ.get("MAX_SESSION_MB", "1024")) * 1024 * 1024:
+            return jsonify(error="That file exceeds the per-meeting storage limit."), 413
         try:
+            started, zone = meeting_fields(request.form)
             meta = store.create(request.form.get("title") or Path(file.filename).stem,
                                 request.form.get("language", ""),
-                                request.form.get("report_language", "same"), "upload")
+                                request.form.get("report_language", "same"), "upload", started, zone)
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
         meta = store.update(meta["id"], audio_ext=ext)
         path = store.audio_path(meta["id"])
-        file.save(path)
         try:
+            reserve = int(os.environ.get("MIN_FREE_DISK_MB", "100")) * 1024 * 1024
+            if services.shutil.disk_usage(store.root).free < (request.content_length or 0) + reserve:
+                raise services.StorageLimitError("Not enough server storage for this upload.")
+            file.save(path)
             duration = services.probe_duration(path)
-        except RuntimeError:
+        except services.StorageLimitError:
+            store.delete(meta["id"])
+            raise
+        except (RuntimeError, OSError):
             store.delete(meta["id"])
             return jsonify({"error": "That file has no audio the app can read. Try MP3, M4A or WAV."}), 400
         if duration > services.MAX_MINUTES * 60 + 30:
@@ -183,6 +236,9 @@ def create_app(data_dir: Path | None = None, transcriber=None, writer=None) -> F
             return jsonify({"error": "Transcript imports must be under 2 MB."}), 413
         try:
             body = json.loads(raw)
+            imported_meta = body.get("meeting", {}) if isinstance(body, dict) else {}
+            if not isinstance(imported_meta, dict):
+                raise ValueError()
             rows = body.get("segments") if isinstance(body, dict) else body
             if not isinstance(rows, list) or not 1 <= len(rows) <= 10000:
                 raise ValueError()
@@ -202,8 +258,16 @@ def create_app(data_dir: Path | None = None, transcriber=None, writer=None) -> F
         except (ValueError, KeyError, TypeError, UnicodeDecodeError, OverflowError):
             return jsonify({"error": "Invalid transcript: use ordered segments with finite start/end times and text within the meeting limit."}), 400
         try:
-            meta = store.create(request.form.get("title") or Path(file.filename).stem,
+            time_body = dict(imported_meta)
+            # Old exports used created_at for the meeting date. Preserve that explicitly.
+            time_body.setdefault("meeting_started_at", imported_meta.get("created_at"))
+            for field in ("meeting_started_at", "timezone"):
+                if request.form.get(field):
+                    time_body[field] = request.form[field]
+            started, zone = meeting_fields(time_body)
+            meta = store.create(request.form.get("title") or str(imported_meta.get("title") or Path(file.filename).stem),
                                 request.form.get("language", ""), request.form.get("report_language", "same"), "transcript")
+            store.update(meta["id"], meeting_started_at=started, timezone=zone)
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
         store.write_json(meta["id"], "transcript.json", segments)
@@ -240,12 +304,13 @@ def create_app(data_dir: Path | None = None, transcriber=None, writer=None) -> F
 
     @app.delete("/api/sessions/<sid>")
     def delete_session(sid):
-        meta, err = get_or_404(sid)
-        if err:
-            return err
-        if meta["status"] in ("transcribing", "writing"):
-            return jsonify({"error": "Wait until processing finishes before deleting."}), 409
-        store.delete(sid)
+        with store._lock:
+            meta, err = get_or_404(sid)
+            if err:
+                return err
+            if meta["status"] in ("queued", "transcribing", "writing"):
+                return jsonify({"error": "Wait until processing finishes before deleting."}), 409
+            store.delete(sid)
         return jsonify({"deleted": sid})
 
     @app.post("/api/sessions/<sid>/chunk")
@@ -255,6 +320,8 @@ def create_app(data_dir: Path | None = None, transcriber=None, writer=None) -> F
             return err
         try:
             seq = int(request.args.get("seq", ""))
+            if seq < 0:
+                raise ValueError()
         except ValueError:
             return jsonify({"error": "Missing chunk number."}), 400
         data = request.get_data(cache=False)
