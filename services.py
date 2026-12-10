@@ -630,8 +630,13 @@ class Processor:
         if writer is not None:
             self.writer = writer
         else:
-            provider = os.environ.get("REPORT_PROVIDER", "openrouter").strip().lower()
-            if provider == "openrouter":
+            provider = os.environ.get("REPORT_PROVIDER", "").strip().lower()
+            if not provider:
+                provider = "claude" if os.environ.get("ANTHROPIC_API_KEY", "").strip() else "openrouter"
+            if provider in ("claude", "anthropic"):
+                from claude_writer import ClaudeWriter
+                self.writer = ClaudeWriter()
+            elif provider == "openrouter":
                 self.writer = OpenRouterWriter()
             elif provider == "ollama":
                 from model_backends import OllamaWriter
@@ -640,7 +645,7 @@ class Processor:
                 from gpu_provider import GPUWriter
                 self.writer = GPUWriter()
             else:
-                raise ValueError("REPORT_PROVIDER must be openrouter, ollama or hf_gpu.")
+                raise ValueError("REPORT_PROVIDER must be claude, openrouter, ollama or hf_gpu.")
         self._queue_lock = threading.Lock()
 
     def submit(self, sid: str, transcribe: bool = True, model: str | None = None) -> None:

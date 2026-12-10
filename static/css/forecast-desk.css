@@ -73,3 +73,4 @@ main { padding-top: 30px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+.signout { margin: 0; display: flex; }

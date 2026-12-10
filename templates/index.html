@@ -55,6 +55,7 @@
       <div class="services" id="services" aria-live="polite"></div>
       <button class="btn ghost theme-btn" id="themeBtn" type="button" aria-label="Theme: follow system" title="Theme: follow system"><svg class="ic"><use href="#i-auto"/></svg></button>
       <button class="btn ghost icon-left" id="openTemplate" type="button" aria-label="Report settings"><svg class="ic"><use href="#i-gear"/></svg><span class="btn-label">Report settings</span></button>
+      {% if login_enabled %}<form class="signout" method="post" action="/logout"><button class="btn ghost" type="submit">Sign out</button></form>{% endif %}
     </div>
   </header>
 

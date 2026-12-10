@@ -47,7 +47,17 @@ Transcription needs **one** of these:
 | OpenAI | whisper-1 | about $0.36 | `OPENAI_API_KEY` |
 | This computer | faster-whisper | free, slow without a GPU | `TRANSCRIBER=local` |
 
-Reports are written through OpenRouter (`OPENROUTER_API_KEY`, `OPENROUTER_MODEL`). An hour-long report with a Flash-class model costs a cent or two.
+Reports are written by **Claude** when `ANTHROPIC_API_KEY` is set (or `REPORT_PROVIDER=claude`). Claude reads the whole transcript in one request, so long meetings are not summarised in pieces first. Claude takes text only, so a transcription provider above is still needed.
+
+| `CLAUDE_REPORT_MODEL` | Use it for |
+|---|---|
+| `claude-opus-5-5` (default) | the most accurate reports |
+| `claude-sonnet-5-5` | very good reports for about half the cost |
+| `claude-haiku-5-5` | the cheapest; check decisions and owners carefully |
+
+`CLAUDE_REPORT_EFFORT` (`low` to `max`, default `high`) sets how hard Claude thinks before writing. The model can also be changed under *Report settings*. After adding the key, run `python check_claude.py`: it sends one tiny request and says whether the key, credit and model work.
+
+OpenRouter still works (`REPORT_PROVIDER=openrouter`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`).
 
 When `GROQ_API_KEY` is set and `TRANSCRIBER` is empty, the app uses Groq.
 
@@ -104,7 +114,11 @@ docker build -t icpac-minutes meeting-recorder
 docker run -p 8000:8000 --env-file meeting-recorder/.env -v icpac-minutes-data:/home/user/app/data icpac-minutes
 ```
 
-Put it behind HTTPS, which screen capture requires. Keep a single gunicorn worker, because jobs run in a background thread inside it. There is no login, so don't expose it publicly without adding authentication in front of it.
+Put it behind HTTPS, which screen capture requires. Keep a single gunicorn worker, because jobs run in a background thread inside it, and give `/home/user/app/data` a persistent disk, or meetings vanish on restart.
+
+**Sign-in.** `APP_PASSWORD` sets one team password. The Docker image sets `HOSTED=1`, so a hosted copy refuses to serve anything until `APP_PASSWORD` is set. `/health` stays open for the host's health check. On your own laptop, leave `APP_PASSWORD` empty and there is no sign-in. Changing the password signs everyone out. `SECRET_KEY` signs the cookie; if it is empty, one is made and kept in the data folder.
+
+Host settings (secrets go in the host's secret settings, never in the repository): `GROQ_API_KEY`, `ANTHROPIC_API_KEY`, `APP_PASSWORD`, and optionally `SECRET_KEY`, `APP_NAME`, `CLAUDE_REPORT_MODEL`.
 
 ## Tests
 
@@ -113,7 +127,7 @@ pip install pytest
 python -m pytest -q
 ```
 
-The tests stub the OpenAI and OpenRouter calls and cover several cases: chunk ordering and retries, ffmpeg splitting with timestamp offsets, the English/Kiswahili restriction, the prompt contents, custom templates, report-only retries and error states.
+The tests stub the OpenAI, OpenRouter and Anthropic calls and cover several cases: sign-in, the Claude request and its errors, chunk ordering and retries, ffmpeg splitting with timestamp offsets, the English/Kiswahili restriction, the prompt contents, custom templates, report-only retries and error states.
 
 ## Privacy
 

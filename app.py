@@ -1,12 +1,17 @@
 """ICPAC Minutes: record a Teams / Google Meet meeting in the browser, transcribe it with
-Whisper (English or Kiswahili) and turn it into a formatted report via OpenRouter."""
+Whisper (English or Kiswahili) and turn it into a formatted report with Claude or OpenRouter."""
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import math
 import os
 import re
+import secrets
+import time
+from datetime import timedelta
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -14,7 +19,9 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
 
-from flask import Flask, Response, jsonify, render_template, request, send_file  # noqa: E402
+from flask import (Flask, Response, jsonify, redirect, render_template, request,  # noqa: E402
+                   send_file, session, url_for)
+from werkzeug.middleware.proxy_fix import ProxyFix  # noqa: E402
 
 import exports  # noqa: E402
 import services  # noqa: E402
@@ -24,6 +31,29 @@ from services import LANGUAGES, MAX_MINUTES, REPORT_LANGUAGES, Processor, Store 
 
 UPLOAD_EXTENSIONS = {".webm", ".ogg", ".wav", ".mp3", ".m4a", ".mp4", ".flac", ".aac"}
 CHUNK_LIMIT = 8 * 1024 * 1024
+LOGIN_ATTEMPTS = 10           # wrong passwords allowed per address ...
+LOGIN_WINDOW = 15 * 60        # ... in this many seconds
+
+
+def _secret_key(data_root: Path) -> str:
+    """SECRET_KEY signs the login cookie. Without one, make a key once and keep it in the data folder."""
+    key = os.environ.get("SECRET_KEY", "").strip()
+    if key:
+        return key
+    path = Path(data_root) / ".secret_key"
+    try:
+        key = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        key = ""
+    if not key:
+        key = secrets.token_hex(32)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(key, encoding="utf-8")
+        try:
+            path.chmod(0o600)
+        except OSError:
+            pass
+    return key
 
 
 def create_app(data_dir: Path | None = None, transcriber=None, writer=None) -> Flask:
@@ -51,6 +81,79 @@ def create_app(data_dir: Path | None = None, transcriber=None, writer=None) -> F
     processor.recover()
     app.extensions["kikao"] = {"store": store, "processor": processor}
 
+    # login ----------------------------------------------------------------------
+    # APP_PASSWORD turns on a shared team password. HOSTED=1 (set in the Dockerfile) means
+    # the app is on the internet: it then refuses to serve anything until a password is set.
+    password = os.environ.get("APP_PASSWORD", "")
+    hosted = os.environ.get("HOSTED", "").strip() == "1"
+    if hosted:
+        # The host's proxy terminates HTTPS; trust its forwarded address and scheme.
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
+    app.secret_key = _secret_key(store.root)
+    app.config.update(
+        SESSION_COOKIE_NAME="rapporteur_session",
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+        SESSION_COOKIE_SECURE=hosted,
+        # Each request renews the cookie, so a long recording never signs anyone out.
+        PERMANENT_SESSION_LIFETIME=timedelta(days=7),
+    )
+    # Changing APP_PASSWORD signs everyone out, because old cookies hold the old token.
+    login_token = hashlib.sha256(f"rapporteur-login:{password}".encode()).hexdigest()[:32]
+    failed_logins: dict[str, list[float]] = {}
+    app.config["LOGIN_ENABLED"] = bool(password)
+
+    def same_password(given: str) -> bool:
+        return hmac.compare_digest(hashlib.sha256(given.encode()).digest(),
+                                   hashlib.sha256(password.encode()).digest())
+
+    @app.before_request
+    def require_login():
+        if request.endpoint in ("health", "static", "login"):
+            return None
+        if hosted and not password:
+            message = "This server is locked: set APP_PASSWORD in the host's settings and restart it."
+            if request.path.startswith("/api/"):
+                return jsonify({"error": message}), 503
+            return Response(message, status=503, mimetype="text/plain; charset=utf-8")
+        if not password or hmac.compare_digest(str(session.get("auth", "")), login_token):
+            return None
+        if request.path.startswith("/api/"):
+            return jsonify({"error": "You are signed out. Sign in again to continue.", "login": True}), 401
+        return redirect(url_for("login", next=request.path))
+
+    @app.route("/login", methods=["GET", "POST"])
+    def login():
+        if not password:
+            return redirect("/")
+        error, status = None, 200
+        if request.method == "POST":
+            who, now = request.remote_addr or "unknown", time.time()
+            recent = [t for t in failed_logins.get(who, []) if now - t < LOGIN_WINDOW]
+            if len(recent) >= LOGIN_ATTEMPTS:
+                error, status = "Too many wrong passwords. Wait 15 minutes, then try again.", 429
+            elif same_password(request.form.get("password", "")):
+                failed_logins.pop(who, None)
+                session.clear()
+                session.permanent = True
+                session["auth"] = login_token
+                target = request.args.get("next", "/")
+                safe = target.startswith("/") and not target.startswith("//") and "\\" not in target
+                return redirect(target if safe else "/")
+            else:
+                recent.append(now)
+                if len(failed_logins) > 10_000:
+                    failed_logins.clear()
+                failed_logins[who] = recent
+                error, status = "That password is not right.", 401
+        name = os.environ.get("APP_NAME", "").strip() or "ICPAC Minutes"
+        return render_template("login.html", app_name=name, error=error), status
+
+    @app.post("/logout")
+    def logout():
+        session.clear()
+        return redirect(url_for("login"))
+
     def public(meta: dict) -> dict:
         sid = meta["id"]
         out = dict(meta)
@@ -74,7 +177,8 @@ def create_app(data_dir: Path | None = None, transcriber=None, writer=None) -> F
         first, _, rest = name.partition(" ")
         return render_template("index.html", max_minutes=MAX_MINUTES, app_name=name,
                                name_first=first, name_rest=rest,
-                               ephemeral=os.environ.get("HOSTED_EPHEMERAL") == "1")
+                               ephemeral=os.environ.get("HOSTED_EPHEMERAL") == "1",
+                               login_enabled=bool(password))
 
     @app.get("/health")
     def health():
@@ -95,7 +199,9 @@ def create_app(data_dir: Path | None = None, transcriber=None, writer=None) -> F
                             "model": getattr(t, "model", None) or getattr(t, "model_name", None)},
             "writer": {"ready": w.ready, "model": w.model,
                        "backend": getattr(w, "name", "openrouter"),
-                       "label": getattr(w, "label", "configured writer")},
+                       "label": getattr(w, "label", "configured writer"),
+                       "key_name": getattr(w, "key_name", None),
+                       "presets": getattr(w, "presets", None)},
         })
 
     @app.get("/api/template")

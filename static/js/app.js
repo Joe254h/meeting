@@ -36,6 +36,11 @@ async function api(path, opts = {}) {
     const err = new Error((body && body.error) || `Request failed (${res.status})`);
     err.status = res.status;
     err.body = body;
+    // Signed out (password changed or cookie expired). During a recording stay on the page:
+    // chunks keep retrying and upload once the user signs in again in another tab.
+    if (res.status === 401 && body && body.login && !state.rec) {
+      window.location.assign(`/login?next=${encodeURIComponent(window.location.pathname)}`);
+    }
     throw err;
   }
   return body;
@@ -104,7 +109,8 @@ async function loadConfig() {
       on: `Whisper · ${c.transcriber.backend === "local" ? "self-hosted" : c.transcriber.label || "OpenAI"}`,
       off: c.transcriber.backend === "local" ? "Whisper: install faster-whisper" : c.transcriber.backend === "hf_gpu" ? "Whisper GPU: connect HF_TOKEN" : `Whisper: add ${c.transcriber.key_name || "an API key"}` },
     { ok: c.writer.ready, on: `Reports · ${c.writer.label || "OpenRouter"}`,
-      off: c.writer.backend === "hf_gpu" ? "Reports GPU: connect HF_TOKEN" : "Reports: configure model provider" },
+      off: c.writer.backend === "hf_gpu" ? "Reports GPU: connect HF_TOKEN"
+        : c.writer.key_name ? `Reports: add ${c.writer.key_name}` : "Reports: configure model provider" },
   ];
   $("#services").innerHTML = "";
   for (const p of pills) {
@@ -123,12 +129,44 @@ async function loadConfig() {
     $("#services").append(q);
   }
   const external = !c.writer.backend || c.writer.backend === "openrouter";
-  $("#writerDescription").textContent = external
+  const claude = c.writer.backend === "claude";
+  if (claude) useClaudePresets(c.writer.presets || []);
+  $("#writerDescription").textContent = claude
+    ? "Claude writes the report and slides from the full transcript. Usage is billed to your Anthropic account."
+    : external
     ? "OpenRouter writes the report and slides using your selected model. Provider credits apply."
     : `${c.writer.label}: ${c.writer.model}. No OpenRouter request or paid fallback is used. Long transcripts are summarized in stages; review the draft against the transcript.`;
+  const choosable = external || claude;
   for (const input of $$('input[name="modelPreset"]')) {
-    if (input.value) {input.disabled = !external; input.closest("label").hidden = !external;}
+    if (input.value) {input.disabled = !choosable; input.closest("label").hidden = !choosable;}
   }
+}
+
+// Swap the OpenRouter model choices for Claude ones. Runs once.
+function useClaudePresets(presets) {
+  const group = $(".model-choices");
+  if (group.dataset.claude) return;
+  group.dataset.claude = "1";
+  const custom = $('input[name="modelPreset"][value="custom"]').closest("label");
+  for (const input of $$('input[name="modelPreset"]')) {
+    if (input.value && input.value !== "custom") input.closest("label").remove();
+  }
+  for (const p of presets) {
+    const label = document.createElement("label");
+    label.className = "model-choice";
+    const input = document.createElement("input");
+    input.type = "radio"; input.name = "modelPreset"; input.value = p.value;
+    const span = document.createElement("span");
+    const b = document.createElement("b"); b.textContent = p.title;
+    const small = document.createElement("small"); small.textContent = p.value;
+    const em = document.createElement("em"); em.textContent = p.hint;
+    span.append(b, small, em);
+    label.append(input, span);
+    group.insertBefore(label, custom);
+  }
+  custom.querySelector("small").textContent = "Any Claude model ID, such as claude-opus-5-5";
+  $("#modelInput").placeholder = "e.g. claude-opus-5-5";
+  $("#modelInput").setAttribute("aria-label", "Claude model ID");
 }
 
 // ---------------------------------------------------------------- tape canvas
@@ -416,8 +454,9 @@ async function sendChunk(rec, seq, blob) {
         return false;
       }
       rec.offline = true;
-      setNotice($("#liveNotice"),
-        `Can’t reach the server. Still recording; ${rec.pending} piece${rec.pending === 1 ? "" : "s"} of audio will upload when the connection returns.`,
+      setNotice($("#liveNotice"), e.status === 401
+        ? "You were signed out. Keep this tab open, sign in again in a new tab, and the recording carries on uploading."
+        : `Can’t reach the server. Still recording; ${rec.pending} piece${rec.pending === 1 ? "" : "s"} of audio will upload when the connection returns.`,
         "error");
       await new Promise((r) => setTimeout(r, Math.min(10000, 1000 * 2 ** attempt)));
     }
@@ -829,7 +868,10 @@ async function openTemplate() {
   $("#instructionsText").value = settings.instructions;
   $("#headerText").value = settings.header;
   $("#footerText").value = settings.footer;
-  const saved = state.config?.writer?.backend && state.config.writer.backend !== "openrouter" ? "" : settings.model || "";
+  // A model saved for another provider (e.g. an OpenRouter name) means "provider default" here.
+  const backend = state.config?.writer?.backend || "openrouter";
+  let saved = settings.model || "";
+  if (backend === "claude" ? !/^claude-/.test(saved) : backend !== "openrouter") saved = "";
   const preset = $$('input[name="modelPreset"]').find((r) => r.value === saved);
   (preset || $('input[name="modelPreset"][value="custom"]')).checked = true;
   $("#modelInput").value = preset ? "" : saved;
