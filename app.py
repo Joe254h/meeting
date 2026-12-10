@@ -38,7 +38,8 @@ LOGIN_WINDOW = 15 * 60        # ... in this many seconds
 
 def _secret_key(data_root: Path) -> str:
     """SECRET_KEY signs the login cookie. Without one, make a key once and keep it in the data folder."""
-    key = os.environ.get("SECRET_KEY", "").strip()
+    # Hugging Face Spaces provide SPACE_SIGNING_SECRET, which stays the same across restarts.
+    key = os.environ.get("SECRET_KEY", "").strip() or os.environ.get("SPACE_SIGNING_SECRET", "").strip()
     if key:
         return key
     path = Path(data_root) / ".secret_key"
@@ -80,6 +81,8 @@ def create_app(data_dir: Path | None = None, transcriber=None, writer=None) -> F
     store = Store(data_dir or Path(os.environ.get("DATA_DIR", BASE_DIR / "data")))
     processor = Processor(store, transcriber, writer)
     processor.recover()
+    # Checked once at start: can recordings be saved here, and will they survive a restart?
+    storage = services.storage_check(store.root)
     app.extensions["kikao"] = {"store": store, "processor": processor}
 
     # login ----------------------------------------------------------------------
@@ -179,13 +182,14 @@ def create_app(data_dir: Path | None = None, transcriber=None, writer=None) -> F
         return render_template("index.html", max_minutes=MAX_MINUTES, app_name=name,
                                name_first=first, name_rest=rest,
                                ephemeral=os.environ.get("HOSTED_EPHEMERAL") == "1",
-                               login_enabled=bool(password))
+                               storage=storage, storage_warning=hosted and not (storage["ok"] and storage["persistent"]),
+                               data_dir=str(store.root), login_enabled=bool(password))
 
     @app.get("/health")
     def health():
         return jsonify({"ok": True, "ui_version": "forecast-desk-audio-v2",
                         "report_provider": getattr(processor.writer, "name", "configured"),
-                        "report_model_ready": processor.writer.ready})
+                        "report_model_ready": processor.writer.ready, "storage": storage})
 
     # config -------------------------------------------------------------------
     @app.get("/api/config")

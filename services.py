@@ -295,6 +295,35 @@ class Store:
         return items
 
 
+def storage_check(root: Path) -> dict:
+    """Write, append to and rename a small file in the data folder, as recordings do.
+
+    persistent: the folder is on a mounted disk or storage bucket (or inside one), so it
+    survives a restart; on a hosted container's own disk it does not."""
+    root = Path(root).absolute()
+    persistent = any(os.path.ismount(folder) for folder in [root, *root.parents] if folder != Path(folder.anchor))
+    probe = root / f".storage-check-{uuid.uuid4().hex[:8]}"
+    moved = probe.with_name(probe.name + ".moved")
+    error = None
+    try:
+        with open(probe, "wb") as fh:
+            fh.write(b"one ")
+        with open(probe, "ab") as fh:
+            fh.write(b"two")
+        os.replace(probe, moved)
+        if moved.read_bytes() != b"one two":
+            error = "A file read back different from what was written."
+    except OSError as exc:
+        error = f"{type(exc).__name__}: {exc.strerror or exc}"
+    finally:
+        for leftover in (probe, moved):
+            try:
+                leftover.unlink(missing_ok=True)
+            except OSError:
+                pass
+    return {"ok": error is None, "persistent": persistent, "error": error}
+
+
 # --------------------------------------------------------------------------- audio
 
 _FFMPEG = None

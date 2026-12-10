@@ -19,7 +19,9 @@
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to meeting workspace</a>
-  {% if ephemeral %}<p class="storage-notice" role="note">Private evaluation Space. Export important recordings, transcripts and reports: this server's disk can reset when it restarts or sleeps. CPU processing of long meetings can take a while.</p>{% endif %}
+  {% if ephemeral %}<p class="storage-notice" role="note">Private evaluation Space. Export important recordings, transcripts and reports: this server's disk can reset when it restarts or sleeps. CPU processing of long meetings can take a while.</p>
+  {% elif storage_warning and not storage.ok %}<p class="storage-notice" role="alert">Recordings cannot be saved on this server ({{ storage.error }}). Ask whoever runs it to check the data folder, {{ data_dir }}.</p>
+  {% elif storage_warning %}<p class="storage-notice" role="note">Meetings on this server are not kept: its disk is wiped when it restarts or sleeps. Download what you need, and ask whoever runs it to attach a storage bucket to the data folder, {{ data_dir }}.</p>{% endif %}
   <!-- icon set (stroke icons, 24px grid) -->
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <defs>
