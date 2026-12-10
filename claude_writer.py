@@ -37,6 +37,7 @@ class ClaudeWriter:
         # Room for thinking plus a long report. Billing is for tokens actually used.
         self.max_tokens = int(os.environ.get("CLAUDE_REPORT_MAX_TOKENS", "64000"))
         self._client = client
+        self._fallbacks_ok = True  # turned off if this account's requests reject the fallback option
 
     @property
     def ready(self) -> bool:
@@ -56,6 +57,11 @@ class ClaudeWriter:
             self._client = anthropic.Anthropic(api_key=self.api_key)
         return self._client
 
+    def _send(self, request: dict):
+        # Streaming keeps long reports clear of HTTP timeouts.
+        with self.client().beta.messages.stream(**request) as stream:
+            return stream.get_final_message()
+
     def write(self, messages: list[dict], model: str | None = None) -> tuple[str, str]:
         import anthropic
 
@@ -69,15 +75,22 @@ class ClaudeWriter:
             "messages": turns,
             "output_config": {"effort": self.effort},
         }
-        if not model.startswith(_NO_FALLBACK):
+        if self._fallbacks_ok and not model.startswith(_NO_FALLBACK):
             # If a safety check declines the request, the API retries it on Anthropic's
             # recommended fallback model in the same call.
             request["betas"] = ["server-side-fallback-2026-07-01"]
             request["fallbacks"] = "default"
         try:
-            # Streaming keeps long reports clear of HTTP timeouts.
-            with self.client().beta.messages.stream(**request) as stream:
-                final = stream.get_final_message()
+            try:
+                final = self._send(request)
+            except anthropic.BadRequestError:
+                if "fallbacks" not in request:
+                    raise
+                # The fallback option is a beta; if this account refuses it, write without it.
+                # A rejected request is not billed, so trying once more costs nothing.
+                request.pop("betas"), request.pop("fallbacks")
+                final = self._send(request)
+                self._fallbacks_ok = False
         except anthropic.AuthenticationError:
             raise RuntimeError("Anthropic rejected the API key. Create a new key at platform.claude.com, put it in "
                                "ANTHROPIC_API_KEY, restart the app and press Retry report.") from None

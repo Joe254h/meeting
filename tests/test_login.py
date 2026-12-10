@@ -122,3 +122,8 @@ def test_hosted_cookie_is_https_only_and_long_lived(tmp_path, monkeypatch):
                     headers={"X-Forwarded-Proto": "https"})
     header = r.headers["Set-Cookie"]
     assert "Secure" in header and "HttpOnly" in header and "SameSite=Lax" in header and "Expires=" in header
+
+
+def test_spaces_around_the_password_setting_are_ignored(tmp_path, monkeypatch):
+    client = make(tmp_path, monkeypatch, "  team pass \n")
+    assert sign_in(client, "team pass").status_code == 302

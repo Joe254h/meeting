@@ -233,3 +233,20 @@ def test_a_cut_off_report_is_never_saved(tmp_path):
     s = wait_done(client, import_transcript(client))
     assert s["status"] == "error" and "ran out of room" in s["error"]
     assert s["report"] is None
+
+
+def test_account_that_refuses_the_fallback_option_still_gets_reports():
+    refused = api_error(anthropic.BadRequestError, 400, "invalid_request_error")
+    client = FakeClient(refused, final(), final())
+    writer = ClaudeWriter(client)
+    assert writer.write(MESSAGES)[0] == REPORT
+    assert "fallbacks" in client.requests[0] and "fallbacks" not in client.requests[1]
+    writer.write(MESSAGES)  # later requests skip the option straight away
+    assert len(client.requests) == 3 and "betas" not in client.requests[2]
+
+
+def test_a_bad_request_without_the_fallback_option_is_not_retried():
+    client = FakeClient(api_error(anthropic.BadRequestError, 400, "invalid_request_error"))
+    with pytest.raises(RuntimeError, match=r"failed \(400\)"):
+        ClaudeWriter(client).write(MESSAGES, "claude-haiku-5-5")
+    assert len(client.requests) == 1

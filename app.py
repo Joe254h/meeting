@@ -84,7 +84,7 @@ def create_app(data_dir: Path | None = None, transcriber=None, writer=None) -> F
     # login ----------------------------------------------------------------------
     # APP_PASSWORD turns on a shared team password. HOSTED=1 (set in the Dockerfile) means
     # the app is on the internet: it then refuses to serve anything until a password is set.
-    password = os.environ.get("APP_PASSWORD", "")
+    password = os.environ.get("APP_PASSWORD", "").strip()
     hosted = os.environ.get("HOSTED", "").strip() == "1"
     if hosted:
         # The host's proxy terminates HTTPS; trust its forwarded address and scheme.
