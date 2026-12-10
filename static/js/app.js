@@ -725,6 +725,8 @@ function renderDetail(s, full) {
   $("#retryBtn").textContent = s.has_transcript ? "Retry report" : "Retry";
   $("#finishOrphanBtn").hidden = !orphan;
 
+  renderMaterials(s);
+
   // report
   for (const id of ["copyReport", "printReport", "editReport"]) $("#" + id).disabled = !s.report;
   updateDownloads(s);
@@ -777,6 +779,101 @@ function renderTranscript(s) {
     li.append(ts, tx);
     ol.append(li);
   }
+}
+
+// ---------------------------------------------------------------- slides shown in the meeting
+
+const MATERIAL_TYPES = [".pptx", ".pdf"];
+const MATERIAL_MAX_MB = 100;
+
+function renderMaterials(s) {
+  const items = s.materials || [];
+  const list = $("#materialList");
+  const sig = `${s.id}:${items.map((m) => m.id).join(",")}`;
+  if (list.dataset.sig !== sig) {
+    if (!list.dataset.sig || !list.dataset.sig.startsWith(`${s.id}:`)) setNotice($("#materialsNotice"), "");
+    list.dataset.sig = sig;
+    list.innerHTML = "";
+    for (const m of items) {
+      const li = document.createElement("li");
+      const kind = document.createElement("span");
+      kind.className = "kind";
+      kind.textContent = m.kind;
+      const link = document.createElement("a");
+      link.href = `/api/sessions/${s.id}/materials/${m.id}`;
+      link.textContent = m.name;
+      link.title = `Download ${m.name}`;
+      const info = document.createElement("small");
+      const unit = m.kind === "pptx" ? "slide" : "page";
+      info.textContent = `${m.pages} ${unit}${m.pages === 1 ? "" : "s"}, ${m.words.toLocaleString()} words read`;
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "btn small ghost iconbtn remove";
+      remove.setAttribute("aria-label", `Remove ${m.name}`);
+      remove.title = "Remove";
+      remove.innerHTML = '<svg class="ic" aria-hidden="true"><use href="#i-trash"/></svg>';
+      remove.addEventListener("click", () => removeMaterial(m));
+      li.append(kind, link, info, remove);
+      list.append(li);
+    }
+  }
+
+  // A report written before the slides changed can be rewritten to use them.
+  const ids = items.map((m) => m.id);
+  const used = s.report_materials || [];
+  const added = ids.some((id) => !used.includes(id));
+  const removed = used.some((id) => !ids.includes(id));
+  const stale = s.has_report && s.has_transcript && !BUSY.has(s.status) && (added || removed);
+  $("#materialsStale").hidden = !stale;
+  $("#materialsStaleText").textContent = added
+    ? "These slides were added after the report was written. Rewrite the report so it can use them."
+    : "Slides were removed after the report was written. Rewrite the report without them.";
+  if (!stale && s.has_report && s.report_slides_cut && !$("#materialsNotice").textContent) {
+    setNotice($("#materialsNotice"), "The slides were long, so part of their text was left out when this report was written.");
+  }
+}
+
+async function addMaterials(fileList) {
+  const s = state.selected;
+  const files = Array.from(fileList || []);
+  $("#materialsInput").value = "";
+  if (!s || !files.length) return;
+  const notice = $("#materialsNotice");
+  const wrong = files.find((f) => !MATERIAL_TYPES.some((ext) => f.name.toLowerCase().endsWith(ext)));
+  if (wrong) {
+    setNotice(notice, `${wrong.name}: upload a PowerPoint .pptx or PDF file. Older .ppt decks can be saved as .pptx from PowerPoint.`, "error");
+    return;
+  }
+  const big = files.find((f) => f.size > MATERIAL_MAX_MB * 1024 * 1024);
+  if (big) {
+    setNotice(notice, `${big.name} is larger than ${MATERIAL_MAX_MB} MB. Export it as PDF, which is usually much smaller.`, "error");
+    return;
+  }
+  const form = new FormData();
+  files.forEach((f) => form.append("file", f));
+  setNotice(notice, files.length === 1 ? `Uploading and reading ${files[0].name}…` : `Uploading and reading ${files.length} files…`);
+  $("#addMaterials").classList.add("disabled");
+  try {
+    await api(`/api/sessions/${s.id}/materials`, { method: "POST", body: form });
+    setNotice(notice, files.length === 1 ? `Added ${files[0].name}.` : `Added ${files.length} files.`, "good");
+  } catch (e) {
+    setNotice(notice, e.message, "error");
+  } finally {
+    $("#addMaterials").classList.remove("disabled");
+  }
+  if (state.selectedId === s.id) loadSelected();
+}
+
+async function removeMaterial(m) {
+  const s = state.selected;
+  if (!s || !confirm(`Remove “${m.name}” from this meeting?`)) return;
+  try {
+    await api(`/api/sessions/${s.id}/materials/${m.id}`, { method: "DELETE" });
+    setNotice($("#materialsNotice"), `Removed ${m.name}.`);
+  } catch (e) {
+    setNotice($("#materialsNotice"), e.message, "error");
+  }
+  if (state.selectedId === s.id) loadSelected();
 }
 
 // ---------------------------------------------------------------- detail actions
@@ -1133,6 +1230,24 @@ $("#regenReport").addEventListener("click", () => {
 $("#retryBtn").addEventListener("click", () => retry(!!(state.selected && state.selected.has_transcript)));
 $("#finishOrphanBtn").addEventListener("click", finishOrphan);
 $("#deleteBtn").addEventListener("click", deleteSelected);
+$("#materialsInput").addEventListener("change", (e) => addMaterials(e.target.files));
+$("#rewriteWithSlides").addEventListener("click", () => {
+  if (!confirm("Rewrite the report with the current slides? Your edits will be replaced.")) return;
+  setNotice($("#materialsNotice"), "");
+  retry(true);
+});
+(function slideDropZone() {
+  const zone = $("#materials");
+  const hasFiles = (e) => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files");
+  zone.addEventListener("dragover", (e) => { if (hasFiles(e)) { e.preventDefault(); zone.classList.add("dragging"); } });
+  zone.addEventListener("dragleave", (e) => { if (!zone.contains(e.relatedTarget)) zone.classList.remove("dragging"); });
+  zone.addEventListener("drop", (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    zone.classList.remove("dragging");
+    addMaterials(e.dataTransfer.files);
+  });
+})();
 
 $("#openTemplate").addEventListener("click", openTemplate);
 $$("[data-stab]").forEach((t) => t.addEventListener("click", () => switchSettingsTab(t.dataset.stab)));

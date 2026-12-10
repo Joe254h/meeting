@@ -24,6 +24,7 @@ from flask import (Flask, Response, jsonify, redirect, render_template, request,
 from werkzeug.middleware.proxy_fix import ProxyFix  # noqa: E402
 
 import exports  # noqa: E402
+import materials  # noqa: E402
 import services  # noqa: E402
 from services import LANGUAGES, MAX_MINUTES, REPORT_LANGUAGES, Processor, Store  # noqa: E402
 
@@ -327,6 +328,7 @@ def create_app(data_dir: Path | None = None, transcriber=None, writer=None) -> F
         out["report"] = store.read_text(sid, "report.md")
         out["transcript"] = store.read_json(sid, "transcript.json")
         out["slides"] = store.read_json(sid, "slides.json")
+        out["materials"] = store.list_materials(sid)
         return jsonify(out)
 
     @app.patch("/api/sessions/<sid>")
@@ -394,6 +396,78 @@ def create_app(data_dir: Path | None = None, transcriber=None, writer=None) -> F
         only_report = bool(body.get("report_only")) and (store.dir(sid) / "transcript.json").exists()
         processor.submit(sid, transcribe=not only_report, model=body.get("model") or None)
         return jsonify(public(store.load(sid)))
+
+    # slides presented in the meeting --------------------------------------------
+    def material_name(raw: str) -> str:
+        name = "".join(ch for ch in re.split(r"[\\/]", raw or "")[-1] if ch.isprintable()).strip()
+        stem, ext = os.path.splitext(name)
+        return (stem[:100] or "slides") + ext[:10]
+
+    @app.post("/api/sessions/<sid>/materials")
+    def add_materials(sid):
+        meta, err = get_or_404(sid)
+        if err:
+            return err
+        files = [f for f in request.files.getlist("file") if f and f.filename]
+        if not files:
+            return jsonify({"error": "Choose the PowerPoint or PDF slides to add."}), 400
+
+        def refuse(message):
+            return jsonify({"error": message, "materials": store.list_materials(sid)}), 400
+
+        folder = store.dir(sid) / "materials"
+        for file in files:
+            name = material_name(file.filename)
+            ext = os.path.splitext(name)[1].lower()
+            if ext not in materials.KINDS:
+                return refuse(f"{name}: Upload a PowerPoint .pptx or PDF file. "
+                              "Older .ppt decks can be saved as .pptx from PowerPoint.")
+            if len(store.list_materials(sid)) >= materials.MAX_FILES:
+                return refuse(f"A meeting can hold up to {materials.MAX_FILES} slide files. Remove one first.")
+            folder.mkdir(exist_ok=True)
+            tmp = folder / f".upload-{secrets.token_hex(6)}{ext}"
+            try:
+                size = 0
+                with open(tmp, "wb") as out:
+                    for block in iter(lambda: file.stream.read(1024 * 1024), b""):
+                        size += len(block)
+                        if size > materials.MAX_BYTES:
+                            raise ValueError(f"This file is too large. Keep slide files under "
+                                             f"{materials.MAX_BYTES // (1024 * 1024)} MB.")
+                        out.write(block)
+                try:
+                    pages = materials.extract(tmp)
+                except ValueError:
+                    raise
+                except Exception:
+                    raise ValueError("This file could not be read. Save it again as .pptx or PDF and retry.") from None
+                store.add_material(sid, name, tmp, pages)
+            except ValueError as exc:
+                return refuse(f"{name}: {exc}")
+            finally:
+                tmp.unlink(missing_ok=True)
+        return jsonify({"materials": store.list_materials(sid)}), 201
+
+    @app.get("/api/sessions/<sid>/materials/<mid>")
+    def get_material(sid, mid):
+        meta, err = get_or_404(sid)
+        if err:
+            return err
+        try:
+            item, path = store.material(sid, mid), store.material_file(sid, mid)
+        except KeyError:
+            return jsonify({"error": "Those slides are no longer attached."}), 404
+        return send_file(path, as_attachment=True, download_name=item["name"], conditional=True)
+
+    @app.delete("/api/sessions/<sid>/materials/<mid>")
+    def delete_material(sid, mid):
+        meta, err = get_or_404(sid)
+        if err:
+            return err
+        try:
+            return jsonify({"materials": store.remove_material(sid, mid)})
+        except KeyError:
+            return jsonify({"error": "Those slides are no longer attached."}), 404
 
     # downloads ----------------------------------------------------------------
     def slug(meta):

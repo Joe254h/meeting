@@ -21,6 +21,7 @@ Your microphone  ──┘                                                   │
 - **Languages.** Only `en` and `sw` are accepted, and Whisper is told the language explicitly instead of guessing. The report can be written in the meeting's language, in English, or in Kiswahili.
 - **Report format.** Open *Report settings* to edit the Markdown template. The model keeps your headings, order and tables. `{{title}}`, `{{date}}` and `{{language}}` are filled in for you. You can also choose the OpenRouter model there.
 - **Report.** Rendered in the app, editable in place, and rewritable from the transcript.
+- **Slides shown in the meeting.** Open a meeting and use *Add slides* to attach the PowerPoint (`.pptx`) or PDF decks that were presented, up to 20 files of 100 MB each. Their text is read when they are uploaded, including tables, chart values and speaker notes, and the app tells you how many words it read. The report writer then uses the slides as reference: for the spelling of names, places and technical terms, and for figures and titles, marked *(slides)*. Decisions, action items, owners and attendees still come only from the transcript, and where a spoken figure and a slide differ the report gives both. If you add slides after the report is written, *Rewrite report* uses them. Scanned decks that are only pictures have no text to read: upload the original `.pptx` or export the slides from PowerPoint as PDF. Older `.ppt` files need to be saved as `.pptx` first.
 - **Slides for skimming.** After the report, the AI makes a short deck: at a glance, key points, decisions, an action-items table, risks and next steps. Flip through it in the app with the arrow keys or full screen, or download it. *Update from report* rebuilds it after you edit the report.
 - **Downloads.**
   - Report: Word (`.docx`), PDF, web page (`.html`), Markdown and plain text.
@@ -127,7 +128,7 @@ pip install pytest
 python -m pytest -q
 ```
 
-The tests stub the OpenAI, OpenRouter and Anthropic calls and cover several cases: sign-in, the Claude request and its errors, chunk ordering and retries, ffmpeg splitting with timestamp offsets, the English/Kiswahili restriction, the prompt contents, custom templates, report-only retries and error states.
+The tests stub the OpenAI, OpenRouter and Anthropic calls and cover several cases: sign-in, the Claude request and its errors, chunk ordering and retries, ffmpeg splitting with timestamp offsets, the English/Kiswahili restriction, the prompt contents, reading uploaded `.pptx` and `.pdf` slides and adding them to the prompt, custom templates, report-only retries and error states.
 
 ## Privacy
 

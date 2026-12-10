@@ -193,6 +193,22 @@
             </div>
           </div>
 
+          <section class="materials" id="materials" aria-labelledby="materialsTitle">
+            <div class="materials-head">
+              <h3 id="materialsTitle"><svg class="ic" aria-hidden="true"><use href="#i-slides"/></svg>Slides shown in this meeting</h3>
+              <label class="btn small icon-left" id="addMaterials"><svg class="ic" aria-hidden="true"><use href="#i-upload"/></svg>Add slides
+                <input type="file" id="materialsInput" multiple hidden
+                       accept=".pptx,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation"></label>
+            </div>
+            <p class="hint" id="materialsHint">Add the PowerPoint or PDF decks that were presented. The report uses them to spell names and terms correctly and to check figures. Decisions and action items still come only from what was said.</p>
+            <ul class="material-list" id="materialList"></ul>
+            <div class="materials-stale" id="materialsStale" hidden>
+              <p id="materialsStaleText"></p>
+              <button class="btn small primary icon-left" id="rewriteWithSlides" type="button"><svg class="ic" aria-hidden="true"><use href="#i-refresh"/></svg>Rewrite report</button>
+            </div>
+            <p class="notice" id="materialsNotice" role="status"></p>
+          </section>
+
           <div class="detail-bar">
             <div class="dtabs" role="tablist" aria-label="Meeting outputs">
               <button role="tab" class="dtab active" data-tab="report" aria-selected="true" type="button"><svg class="ic"><use href="#i-doc"/></svg>Report</button>
