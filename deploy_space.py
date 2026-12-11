@@ -1,4 +1,4 @@
-"""Put this app on a Hugging Face Space, with a storage bucket so meetings are kept.
+"""Put this app on a Hugging Face Space, with a storage bucket to keep its meetings.
 
 Run it on your own computer, in this folder, after signing in to Hugging Face once:
 
@@ -6,8 +6,9 @@ Run it on your own computer, in this folder, after signing in to Hugging Face on
     hf auth login
     python deploy_space.py
 
-`hf auth login` asks for a token with write access (huggingface.co/settings/tokens); it
-stays on your computer. The script then:
+`hf auth login` asks for a token: make a classic token of type "Write" at
+huggingface.co/settings/tokens (a fine-grained one may lack the bucket or secret rights).
+It stays on your computer. The script then:
 
   1. creates a private storage bucket, <you>/icpac-minutes-data;
   2. creates a protected Space, <you>/icpac-minutes, with the bucket mounted as the app's
@@ -35,9 +36,11 @@ import sys
 from pathlib import Path
 
 from huggingface_hub import CommitOperationAdd, CommitOperationDelete, HfApi, Volume
-from huggingface_hub.errors import HfHubHTTPError, LocalTokenNotFoundError, RepositoryNotFoundError
+from huggingface_hub.errors import (EntryNotFoundError, HfHubHTTPError, LocalTokenNotFoundError,
+                                    RepositoryNotFoundError)
 
 ROOT = Path(__file__).resolve().parent
+MARKER = "Uploaded with `deploy_space.py`"   # in the Space README this script writes
 DATA_MOUNT = "/home/user/app/data"      # DATA_DIR in the Dockerfile
 DEFAULT_SPACE = "icpac-minutes"
 SECRETS = [
@@ -98,6 +101,19 @@ script again rather than editing files here.
 - Open the app at its own address (https://OWNER-NAME.hf.space), not inside the Hugging Face
   page: sign-in and screen capture need the app in its own tab.
 """
+
+
+def made_by_this_script(api: HfApi, space_id: str) -> bool:
+    """An empty Space, or one whose README this script wrote. Any other Space is left alone,
+    because an update removes files the app no longer has."""
+    files = set(api.list_repo_files(space_id, repo_type="space")) - {".gitattributes", "README.md"}
+    if not files:
+        return True
+    try:
+        path = api.hf_hub_download(space_id, "README.md", repo_type="space")
+    except (EntryNotFoundError, HfHubHTTPError):
+        return False
+    return MARKER in Path(path).read_text(encoding="utf-8", errors="ignore")
 
 
 def subdomain(space_id: str) -> str:
@@ -166,11 +182,32 @@ def main(argv: list[str] | None = None, api: HfApi | None = None, root: Path = R
     if args.check:
         return check(api, space_id)
 
+    progress = {"step": "looking up the Space"}
+    try:
+        return deploy(api, root, files, space_id, bucket_id, ask, progress)
+    except HfHubHTTPError as exc:
+        print(f"Stopped while {progress['step']}: {exc}")
+        print("Steps that finished are kept. Fix the problem (for example, use a token with write access), "
+              "then run the script again: it carries on from where it stopped.")
+        return 1
+
+
+def deploy(api: HfApi, root: Path, files: list[Path], space_id: str, bucket_id: str, ask, progress: dict) -> int:
+    """Create or update the bucket and Space, then upload. progress["step"] names the current step."""
+    def step(name: str) -> None:
+        progress["step"] = name
+
+    step("looking up the Space")
     try:
         api.space_info(space_id)
         exists = True
     except RepositoryNotFoundError:
         exists = False
+    if exists and not made_by_this_script(api, space_id):
+        print(f"Stopped: the Space {space_id} was not made by this script, so it was left alone. "
+              "Choose a different name with --space.")
+        return 1
+    step("reading the Space's secrets")
     current = set(api.get_space_secrets(space_id)) if exists else set()
 
     print(f"{'Updating' if exists else 'Creating'} the Space {space_id}.")
@@ -185,23 +222,28 @@ def main(argv: list[str] | None = None, api: HfApi | None = None, root: Path = R
         return 1
 
     volume = Volume(type="bucket", source=bucket_id, mount_path=DATA_MOUNT)
+    step("creating the storage bucket")
     api.create_bucket(bucket_id, private=True, exist_ok=True)
     if not exists:
+        step("creating the Space")
         # REPORT_PROVIDER=claude: a missing Anthropic key then says so, instead of asking for an OpenRouter key.
         api.create_repo(space_id, repo_type="space", space_sdk="docker", visibility="protected",
                         space_volumes=[volume], space_variables=[{"key": "REPORT_PROVIDER", "value": "claude"}],
                         exist_ok=True)
         print(f"Created a protected Space with the private bucket {bucket_id} as its data folder.")
     else:
+        step("attaching the storage bucket")
         volumes = list(api.get_space_runtime(space_id).volumes or [])
         if not any(v.type == "bucket" and v.source == bucket_id and v.mount_path == DATA_MOUNT for v in volumes):
             api.set_space_volumes(space_id, [v for v in volumes if v.mount_path != DATA_MOUNT] + [volume])
             print(f"Mounted the private bucket {bucket_id} as the app's data folder.")
+    step("saving the secrets")
     for key, value in secrets.items():
         api.add_space_secret(space_id, key, value)
     if secrets:
         print(f"Saved secrets: {', '.join(secrets)}.")
 
+    step("uploading the app")
     wanted = {p.relative_to(root).as_posix(): p for p in files}
     operations = [CommitOperationAdd(path_in_repo="README.md", path_or_fileobj=space_readme().encode("utf-8"))]
     operations += [CommitOperationAdd(path_in_repo=name, path_or_fileobj=str(path)) for name, path in wanted.items()]

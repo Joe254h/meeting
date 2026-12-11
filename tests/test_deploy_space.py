@@ -14,7 +14,8 @@ os.environ["KIKAO_NO_AUTOAPP"] = "1"
 
 import deploy_space  # noqa: E402
 from huggingface_hub import Volume  # noqa: E402
-from huggingface_hub.errors import RepositoryNotFoundError  # noqa: E402
+from huggingface_hub.errors import EntryNotFoundError, HfHubHTTPError, RepositoryNotFoundError  # noqa: E402
+import httpx  # noqa: E402
 
 
 def make_tree(root: Path) -> Path:
@@ -69,8 +70,9 @@ def test_an_api_key_in_the_code_stops_the_upload(tmp_path):
 
 
 class FakeApi:
-    def __init__(self, exists=False, volumes=None, secrets=()):
+    def __init__(self, exists=False, volumes=None, secrets=(), readme=None):
         self.exists = exists
+        self.readme = deploy_space.space_readme() if readme is None else readme
         self.volumes = list(volumes or [])
         self.secret_names = set(secrets)
         self.calls = []
@@ -85,7 +87,16 @@ class FakeApi:
             raise RepositoryNotFoundError("missing", response=SimpleNamespace(headers={}, status_code=404, request=None))
         return SimpleNamespace(id=repo_id)
 
+    def hf_hub_download(self, repo_id, filename, repo_type=None, **kw):
+        if not self.readme:
+            raise EntryNotFoundError("no README")
+        path = Path(kw.get("cache_dir") or os.environ.get("TMPDIR", "/tmp")) / f"readme-{id(self)}.md"
+        path.write_text(self.readme)
+        return str(path)
+
     def create_bucket(self, bucket_id, **kw):
+        if getattr(self, "bucket_error", None):
+            raise self.bucket_error
         self.calls.append(("create_bucket", bucket_id, kw))
 
     def create_repo(self, repo_id, **kw):
@@ -191,3 +202,23 @@ def test_dry_run_lists_files_without_touching_the_hub(tmp_path, capsys):
     assert deploy_space.main(["--dry-run"], api=api, root=make_tree(tmp_path), ask=answers({})) == 0
     assert not api.calls and api.commit is None
     assert "templates/index.html" in capsys.readouterr().out
+
+
+def test_refuses_to_overwrite_a_space_this_script_did_not_make(tmp_path, capsys):
+    api = FakeApi(exists=True, readme="---\ntitle: ICPAC Rapporteur\nsdk: docker\n---\nOld GPU build",
+                  secrets={"APP_PASSWORD"})
+    assert deploy_space.main(["--space", "icpac-rapporteur"], api=api, root=make_tree(tmp_path), ask=answers({})) == 1
+    assert api.commit is None and not api.calls
+    out = capsys.readouterr().out
+    assert "was not made by this script" in out and "--space" in out
+
+
+def test_a_hub_error_names_the_step_and_says_it_is_safe_to_retry(tmp_path, capsys):
+    api = FakeApi()
+    response = httpx.Response(403, request=httpx.Request("POST", "https://huggingface.co/api/buckets"))
+    api.bucket_error = HfHubHTTPError("403 Forbidden: this token cannot create buckets", response=response)
+    code = deploy_space.main([], api=api, root=make_tree(tmp_path), ask=answers({"APP_PASSWORD": "p"}))
+    assert code == 1 and api.commit is None
+    out = capsys.readouterr().out
+    assert "creating the storage bucket" in out and "this token cannot create buckets" in out
+    assert "run the script again" in out and "Traceback" not in out

@@ -123,7 +123,8 @@ Put it behind HTTPS, which screen capture requires. Keep a single gunicorn worke
 
 `deploy_space.py` puts the app on a protected Space: the code stays private and the app opens at
 `https://<you>-icpac-minutes.hf.space` for anyone with the team password. A private storage bucket is
-mounted as the data folder, so meetings survive restarts and the 48-hour sleep. Run it on your own
+mounted as the data folder to keep meetings across restarts and the 48-hour sleep; after the first
+deploy, check that `/health` reports `"persistent": true` and that a meeting is still there after a restart. Run it on your own
 computer, in this folder:
 
 ```bash
@@ -133,8 +134,8 @@ python -m venv .venv
 .venv/bin/python deploy_space.py
 ```
 
-On Windows use `.venv\Scripts\` in place of `.venv/bin/`. `hf auth login` asks for a token with write
-access from huggingface.co/settings/tokens; it stays on your computer. The script asks for the Groq
+On Windows use `.venv\Scripts\` in place of `.venv/bin/`. `hf auth login` asks for a token: make a classic
+token of type *Write* at huggingface.co/settings/tokens. It stays on your computer. The script asks for the Groq
 key, the Anthropic key and the team password (typing is hidden), saves them as Space secrets, and
 uploads only the app's own files in one commit; it stops if it finds an API key written in the code.
 Run it again to upload a new version, `--check` to see the build state and logs, and `--dry-run` to
