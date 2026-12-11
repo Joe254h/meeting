@@ -119,6 +119,29 @@ Put it behind HTTPS, which screen capture requires. Keep a single gunicorn worke
 
 **Sign-in.** `APP_PASSWORD` sets one team password. The Docker image sets `HOSTED=1`, so a hosted copy refuses to serve anything until `APP_PASSWORD` is set. `/health` stays open for the host's health check. On your own laptop, leave `APP_PASSWORD` empty and there is no sign-in. Changing the password signs everyone out. `SECRET_KEY` signs the cookie; if it is empty, one is made and kept in the data folder.
 
+### Hugging Face Spaces (needs a PRO account)
+
+`deploy_space.py` puts the app on a protected Space: the code stays private and the app opens at
+`https://<you>-icpac-minutes.hf.space` for anyone with the team password. A private storage bucket is
+mounted as the data folder, so meetings survive restarts and the 48-hour sleep. Run it on your own
+computer, in this folder:
+
+```bash
+python -m venv .venv
+.venv/bin/python -m pip install "huggingface_hub>=1.33,<2"
+.venv/bin/hf auth login
+.venv/bin/python deploy_space.py
+```
+
+On Windows use `.venv\Scripts\` in place of `.venv/bin/`. `hf auth login` asks for a token with write
+access from huggingface.co/settings/tokens; it stays on your computer. The script asks for the Groq
+key, the Anthropic key and the team password (typing is hidden), saves them as Space secrets, and
+uploads only the app's own files in one commit; it stops if it finds an API key written in the code.
+Run it again to upload a new version, `--check` to see the build state and logs, and `--dry-run` to
+list what would be uploaded. Open the app at its `hf.space` address rather than inside the Hugging
+Face page, because sign-in and screen capture need the app in its own tab. `/health` shows
+`"persistent": true` once the bucket is attached; without it the app shows a warning.
+
 Host settings (secrets go in the host's secret settings, never in the repository): `GROQ_API_KEY`, `ANTHROPIC_API_KEY`, `APP_PASSWORD`, and optionally `SECRET_KEY`, `APP_NAME`, `CLAUDE_REPORT_MODEL`.
 
 ## Tests
