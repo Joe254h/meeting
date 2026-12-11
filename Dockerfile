@@ -5,7 +5,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
 
 RUN useradd -m -u 1000 user
 USER user
-ENV HOME=/home/user PATH=/home/user/.local/bin:$PATH PORT=8000 DATA_DIR=/home/user/app/data
+ENV HOME=/home/user PATH=/home/user/.local/bin:$PATH PORT=8000 DATA_DIR=/home/user/app/data \
+    MAX_RECORDING_MINUTES=180
+# On the internet: the app refuses to serve pages until APP_PASSWORD is set.
+ENV HOSTED=1
 WORKDIR $HOME/app
 
 COPY --chown=user requirements.txt .

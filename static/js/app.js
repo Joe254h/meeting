@@ -36,6 +36,11 @@ async function api(path, opts = {}) {
     const err = new Error((body && body.error) || `Request failed (${res.status})`);
     err.status = res.status;
     err.body = body;
+    // Signed out (password changed or cookie expired). During a recording stay on the page:
+    // chunks keep retrying and upload once the user signs in again in another tab.
+    if (res.status === 401 && body && body.login && !state.rec) {
+      window.location.assign(`/login?next=${encodeURIComponent(window.location.pathname)}`);
+    }
     throw err;
   }
   return body;
@@ -104,7 +109,8 @@ async function loadConfig() {
       on: `Whisper · ${c.transcriber.backend === "local" ? "self-hosted" : c.transcriber.label || "OpenAI"}`,
       off: c.transcriber.backend === "local" ? "Whisper: install faster-whisper" : c.transcriber.backend === "hf_gpu" ? "Whisper GPU: connect HF_TOKEN" : `Whisper: add ${c.transcriber.key_name || "an API key"}` },
     { ok: c.writer.ready, on: `Reports · ${c.writer.label || "OpenRouter"}`,
-      off: c.writer.backend === "hf_gpu" ? "Reports GPU: connect HF_TOKEN" : "Reports: configure model provider" },
+      off: c.writer.backend === "hf_gpu" ? "Reports GPU: connect HF_TOKEN"
+        : c.writer.key_name ? `Reports: add ${c.writer.key_name}` : "Reports: configure model provider" },
   ];
   $("#services").innerHTML = "";
   for (const p of pills) {
@@ -123,12 +129,44 @@ async function loadConfig() {
     $("#services").append(q);
   }
   const external = !c.writer.backend || c.writer.backend === "openrouter";
-  $("#writerDescription").textContent = external
+  const claude = c.writer.backend === "claude";
+  if (claude) useClaudePresets(c.writer.presets || []);
+  $("#writerDescription").textContent = claude
+    ? "Claude writes the report and slides from the full transcript. Usage is billed to your Anthropic account."
+    : external
     ? "OpenRouter writes the report and slides using your selected model. Provider credits apply."
     : `${c.writer.label}: ${c.writer.model}. No OpenRouter request or paid fallback is used. Long transcripts are summarized in stages; review the draft against the transcript.`;
+  const choosable = external || claude;
   for (const input of $$('input[name="modelPreset"]')) {
-    if (input.value) {input.disabled = !external; input.closest("label").hidden = !external;}
+    if (input.value) {input.disabled = !choosable; input.closest("label").hidden = !choosable;}
   }
+}
+
+// Swap the OpenRouter model choices for Claude ones. Runs once.
+function useClaudePresets(presets) {
+  const group = $(".model-choices");
+  if (group.dataset.claude) return;
+  group.dataset.claude = "1";
+  const custom = $('input[name="modelPreset"][value="custom"]').closest("label");
+  for (const input of $$('input[name="modelPreset"]')) {
+    if (input.value && input.value !== "custom") input.closest("label").remove();
+  }
+  for (const p of presets) {
+    const label = document.createElement("label");
+    label.className = "model-choice";
+    const input = document.createElement("input");
+    input.type = "radio"; input.name = "modelPreset"; input.value = p.value;
+    const span = document.createElement("span");
+    const b = document.createElement("b"); b.textContent = p.title;
+    const small = document.createElement("small"); small.textContent = p.value;
+    const em = document.createElement("em"); em.textContent = p.hint;
+    span.append(b, small, em);
+    label.append(input, span);
+    group.insertBefore(label, custom);
+  }
+  custom.querySelector("small").textContent = "Any Claude model ID, such as claude-opus-5-5";
+  $("#modelInput").placeholder = "e.g. claude-opus-5-5";
+  $("#modelInput").setAttribute("aria-label", "Claude model ID");
 }
 
 // ---------------------------------------------------------------- tape canvas
@@ -416,8 +454,9 @@ async function sendChunk(rec, seq, blob) {
         return false;
       }
       rec.offline = true;
-      setNotice($("#liveNotice"),
-        `Can’t reach the server. Still recording; ${rec.pending} piece${rec.pending === 1 ? "" : "s"} of audio will upload when the connection returns.`,
+      setNotice($("#liveNotice"), e.status === 401
+        ? "You were signed out. Keep this tab open, sign in again in a new tab, and the recording carries on uploading."
+        : `Can’t reach the server. Still recording; ${rec.pending} piece${rec.pending === 1 ? "" : "s"} of audio will upload when the connection returns.`,
         "error");
       await new Promise((r) => setTimeout(r, Math.min(10000, 1000 * 2 ** attempt)));
     }
@@ -686,6 +725,8 @@ function renderDetail(s, full) {
   $("#retryBtn").textContent = s.has_transcript ? "Retry report" : "Retry";
   $("#finishOrphanBtn").hidden = !orphan;
 
+  renderMaterials(s);
+
   // report
   for (const id of ["copyReport", "printReport", "editReport"]) $("#" + id).disabled = !s.report;
   updateDownloads(s);
@@ -738,6 +779,101 @@ function renderTranscript(s) {
     li.append(ts, tx);
     ol.append(li);
   }
+}
+
+// ---------------------------------------------------------------- slides shown in the meeting
+
+const MATERIAL_TYPES = [".pptx", ".pdf"];
+const MATERIAL_MAX_MB = 100;
+
+function renderMaterials(s) {
+  const items = s.materials || [];
+  const list = $("#materialList");
+  const sig = `${s.id}:${items.map((m) => m.id).join(",")}`;
+  if (list.dataset.sig !== sig) {
+    if (!list.dataset.sig || !list.dataset.sig.startsWith(`${s.id}:`)) setNotice($("#materialsNotice"), "");
+    list.dataset.sig = sig;
+    list.innerHTML = "";
+    for (const m of items) {
+      const li = document.createElement("li");
+      const kind = document.createElement("span");
+      kind.className = "kind";
+      kind.textContent = m.kind;
+      const link = document.createElement("a");
+      link.href = `/api/sessions/${s.id}/materials/${m.id}`;
+      link.textContent = m.name;
+      link.title = `Download ${m.name}`;
+      const info = document.createElement("small");
+      const unit = m.kind === "pptx" ? "slide" : "page";
+      info.textContent = `${m.pages} ${unit}${m.pages === 1 ? "" : "s"}, ${m.words.toLocaleString()} words read`;
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "btn small ghost iconbtn remove";
+      remove.setAttribute("aria-label", `Remove ${m.name}`);
+      remove.title = "Remove";
+      remove.innerHTML = '<svg class="ic" aria-hidden="true"><use href="#i-trash"/></svg>';
+      remove.addEventListener("click", () => removeMaterial(m));
+      li.append(kind, link, info, remove);
+      list.append(li);
+    }
+  }
+
+  // A report written before the slides changed can be rewritten to use them.
+  const ids = items.map((m) => m.id);
+  const used = s.report_materials || [];
+  const added = ids.some((id) => !used.includes(id));
+  const removed = used.some((id) => !ids.includes(id));
+  const stale = s.has_report && s.has_transcript && !BUSY.has(s.status) && (added || removed);
+  $("#materialsStale").hidden = !stale;
+  $("#materialsStaleText").textContent = added
+    ? "These slides were added after the report was written. Rewrite the report so it can use them."
+    : "Slides were removed after the report was written. Rewrite the report without them.";
+  if (!stale && s.has_report && s.report_slides_cut && !$("#materialsNotice").textContent) {
+    setNotice($("#materialsNotice"), "The slides were long, so part of their text was left out when this report was written.");
+  }
+}
+
+async function addMaterials(fileList) {
+  const s = state.selected;
+  const files = Array.from(fileList || []);
+  $("#materialsInput").value = "";
+  if (!s || !files.length) return;
+  const notice = $("#materialsNotice");
+  const wrong = files.find((f) => !MATERIAL_TYPES.some((ext) => f.name.toLowerCase().endsWith(ext)));
+  if (wrong) {
+    setNotice(notice, `${wrong.name}: upload a PowerPoint .pptx or PDF file. Older .ppt decks can be saved as .pptx from PowerPoint.`, "error");
+    return;
+  }
+  const big = files.find((f) => f.size > MATERIAL_MAX_MB * 1024 * 1024);
+  if (big) {
+    setNotice(notice, `${big.name} is larger than ${MATERIAL_MAX_MB} MB. Export it as PDF, which is usually much smaller.`, "error");
+    return;
+  }
+  const form = new FormData();
+  files.forEach((f) => form.append("file", f));
+  setNotice(notice, files.length === 1 ? `Uploading and reading ${files[0].name}…` : `Uploading and reading ${files.length} files…`);
+  $("#addMaterials").classList.add("disabled");
+  try {
+    await api(`/api/sessions/${s.id}/materials`, { method: "POST", body: form });
+    setNotice(notice, files.length === 1 ? `Added ${files[0].name}.` : `Added ${files.length} files.`, "good");
+  } catch (e) {
+    setNotice(notice, e.message, "error");
+  } finally {
+    $("#addMaterials").classList.remove("disabled");
+  }
+  if (state.selectedId === s.id) loadSelected();
+}
+
+async function removeMaterial(m) {
+  const s = state.selected;
+  if (!s || !confirm(`Remove “${m.name}” from this meeting?`)) return;
+  try {
+    await api(`/api/sessions/${s.id}/materials/${m.id}`, { method: "DELETE" });
+    setNotice($("#materialsNotice"), `Removed ${m.name}.`);
+  } catch (e) {
+    setNotice($("#materialsNotice"), e.message, "error");
+  }
+  if (state.selectedId === s.id) loadSelected();
 }
 
 // ---------------------------------------------------------------- detail actions
@@ -829,7 +965,10 @@ async function openTemplate() {
   $("#instructionsText").value = settings.instructions;
   $("#headerText").value = settings.header;
   $("#footerText").value = settings.footer;
-  const saved = state.config?.writer?.backend && state.config.writer.backend !== "openrouter" ? "" : settings.model || "";
+  // A model saved for another provider (e.g. an OpenRouter name) means "provider default" here.
+  const backend = state.config?.writer?.backend || "openrouter";
+  let saved = settings.model || "";
+  if (backend === "claude" ? !/^claude-/.test(saved) : backend !== "openrouter") saved = "";
   const preset = $$('input[name="modelPreset"]').find((r) => r.value === saved);
   (preset || $('input[name="modelPreset"][value="custom"]')).checked = true;
   $("#modelInput").value = preset ? "" : saved;
@@ -1091,6 +1230,24 @@ $("#regenReport").addEventListener("click", () => {
 $("#retryBtn").addEventListener("click", () => retry(!!(state.selected && state.selected.has_transcript)));
 $("#finishOrphanBtn").addEventListener("click", finishOrphan);
 $("#deleteBtn").addEventListener("click", deleteSelected);
+$("#materialsInput").addEventListener("change", (e) => addMaterials(e.target.files));
+$("#rewriteWithSlides").addEventListener("click", () => {
+  if (!confirm("Rewrite the report with the current slides? Your edits will be replaced.")) return;
+  setNotice($("#materialsNotice"), "");
+  retry(true);
+});
+(function slideDropZone() {
+  const zone = $("#materials");
+  const hasFiles = (e) => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files");
+  zone.addEventListener("dragover", (e) => { if (hasFiles(e)) { e.preventDefault(); zone.classList.add("dragging"); } });
+  zone.addEventListener("dragleave", (e) => { if (!zone.contains(e.relatedTarget)) zone.classList.remove("dragging"); });
+  zone.addEventListener("drop", (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    zone.classList.remove("dragging");
+    addMaterials(e.dataTransfer.files);
+  });
+})();
 
 $("#openTemplate").addEventListener("click", openTemplate);
 $$("[data-stab]").forEach((t) => t.addEventListener("click", () => switchSettingsTab(t.dataset.stab)));

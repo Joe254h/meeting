@@ -21,6 +21,7 @@ Your microphone  ──┘                                                   │
 - **Languages.** Only `en` and `sw` are accepted, and Whisper is told the language explicitly instead of guessing. The report can be written in the meeting's language, in English, or in Kiswahili.
 - **Report format.** Open *Report settings* to edit the Markdown template. The model keeps your headings, order and tables. `{{title}}`, `{{date}}` and `{{language}}` are filled in for you. You can also choose the OpenRouter model there.
 - **Report.** Rendered in the app, editable in place, and rewritable from the transcript.
+- **Slides shown in the meeting.** Open a meeting and use *Add slides* to attach the PowerPoint (`.pptx`) or PDF decks that were presented, up to 20 files of 100 MB each. Their text is read when they are uploaded, including tables, chart values and speaker notes, and the app tells you how many words it read. The report writer then uses the slides as reference: for the spelling of names, places and technical terms, and for figures and titles, marked *(slides)*. Decisions, action items, owners and attendees still come only from the transcript, and where a spoken figure and a slide differ the report gives both. If you add slides after the report is written, *Rewrite report* uses them. Scanned decks that are only pictures have no text to read: upload the original `.pptx` or export the slides from PowerPoint as PDF. Older `.ppt` files need to be saved as `.pptx` first.
 - **Slides for skimming.** After the report, the AI makes a short deck: at a glance, key points, decisions, an action-items table, risks and next steps. Flip through it in the app with the arrow keys or full screen, or download it. *Update from report* rebuilds it after you edit the report.
 - **Downloads.**
   - Report: Word (`.docx`), PDF, web page (`.html`), Markdown and plain text.
@@ -47,7 +48,17 @@ Transcription needs **one** of these:
 | OpenAI | whisper-1 | about $0.36 | `OPENAI_API_KEY` |
 | This computer | faster-whisper | free, slow without a GPU | `TRANSCRIBER=local` |
 
-Reports are written through OpenRouter (`OPENROUTER_API_KEY`, `OPENROUTER_MODEL`). An hour-long report with a Flash-class model costs a cent or two.
+Reports are written by **Claude** when `ANTHROPIC_API_KEY` is set (or `REPORT_PROVIDER=claude`). Claude reads the whole transcript in one request, so long meetings are not summarised in pieces first. Claude takes text only, so a transcription provider above is still needed.
+
+| `CLAUDE_REPORT_MODEL` | Use it for |
+|---|---|
+| `claude-opus-5-5` (default) | the most accurate reports |
+| `claude-sonnet-5-5` | very good reports for about half the cost |
+| `claude-haiku-5-5` | the cheapest; check decisions and owners carefully |
+
+`CLAUDE_REPORT_EFFORT` (`low` to `max`, default `high`) sets how hard Claude thinks before writing. The model can also be changed under *Report settings*. After adding the key, run `python check_claude.py`: it sends one tiny request and says whether the key, credit and model work.
+
+OpenRouter still works (`REPORT_PROVIDER=openrouter`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`).
 
 When `GROQ_API_KEY` is set and `TRANSCRIBER` is empty, the app uses Groq.
 
@@ -104,7 +115,35 @@ docker build -t icpac-minutes meeting-recorder
 docker run -p 8000:8000 --env-file meeting-recorder/.env -v icpac-minutes-data:/home/user/app/data icpac-minutes
 ```
 
-Put it behind HTTPS, which screen capture requires. Keep a single gunicorn worker, because jobs run in a background thread inside it. There is no login, so don't expose it publicly without adding authentication in front of it.
+Put it behind HTTPS, which screen capture requires. Keep a single gunicorn worker, because jobs run in a background thread inside it, and give `/home/user/app/data` a persistent disk, or meetings vanish on restart.
+
+**Sign-in.** `APP_PASSWORD` sets one team password. The Docker image sets `HOSTED=1`, so a hosted copy refuses to serve anything until `APP_PASSWORD` is set. `/health` stays open for the host's health check. On your own laptop, leave `APP_PASSWORD` empty and there is no sign-in. Changing the password signs everyone out. `SECRET_KEY` signs the cookie; if it is empty, one is made and kept in the data folder.
+
+### Hugging Face Spaces (needs a PRO account)
+
+`deploy_space.py` puts the app on a protected Space: the code stays private and the app opens at
+`https://<you>-icpac-minutes.hf.space` for anyone with the team password. A private storage bucket is
+mounted as the data folder to keep meetings across restarts and the 48-hour sleep; after the first
+deploy, check that `/health` reports `"persistent": true` and that a meeting is still there after a restart. Run it on your own
+computer, in this folder:
+
+```bash
+python -m venv .venv
+.venv/bin/python -m pip install "huggingface_hub>=1.33,<2"
+.venv/bin/hf auth login
+.venv/bin/python deploy_space.py
+```
+
+On Windows use `.venv\Scripts\` in place of `.venv/bin/`. `hf auth login` asks for a token: make a classic
+token of type *Write* at huggingface.co/settings/tokens. It stays on your computer. The script asks for the Groq
+key, the Anthropic key and the team password (typing is hidden), saves them as Space secrets, and
+uploads only the app's own files in one commit; it stops if it finds an API key written in the code.
+Run it again to upload a new version, `--check` to see the build state and logs, and `--dry-run` to
+list what would be uploaded. Open the app at its `hf.space` address rather than inside the Hugging
+Face page, because sign-in and screen capture need the app in its own tab. `/health` shows
+`"persistent": true` once the bucket is attached; without it the app shows a warning.
+
+Host settings (secrets go in the host's secret settings, never in the repository): `GROQ_API_KEY`, `ANTHROPIC_API_KEY`, `APP_PASSWORD`, and optionally `SECRET_KEY`, `APP_NAME`, `CLAUDE_REPORT_MODEL`.
 
 ## Tests
 
@@ -113,7 +152,7 @@ pip install pytest
 python -m pytest -q
 ```
 
-The tests stub the OpenAI and OpenRouter calls and cover several cases: chunk ordering and retries, ffmpeg splitting with timestamp offsets, the English/Kiswahili restriction, the prompt contents, custom templates, report-only retries and error states.
+The tests stub the OpenAI, OpenRouter and Anthropic calls and cover several cases: sign-in, the Claude request and its errors, chunk ordering and retries, ffmpeg splitting with timestamp offsets, the English/Kiswahili restriction, the prompt contents, reading uploaded `.pptx` and `.pdf` slides and adding them to the prompt, custom templates, report-only retries and error states.
 
 ## Privacy
 

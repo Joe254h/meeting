@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Sign in · {{ app_name }}</title>
+  <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #f6f8f4; --surface: #fff; --text: #193e32; --muted: #566b60;
+      --line: #dce4d9; --brand: #167455; --brand-ink: #fff; --danger: #a8322a; --focus: #08684a;
+      color-scheme: light;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #10201a; --surface: #172b23; --text: #e8f1ec; --muted: #a9bdb3;
+              --line: #2b4338; --brand: #3fae86; --brand-ink: #0b1a14; --danger: #ff8a80; --focus: #6fd3ae;
+              color-scheme: dark; }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px 16px;
+           background: var(--bg); color: var(--text); font: 16px/1.5 "Figtree", "Segoe UI", system-ui, sans-serif; }
+    main { width: 100%; max-width: 380px; background: var(--surface); border: 1px solid var(--line);
+           border-radius: 12px; padding: 32px 28px; }
+    img { display: block; width: 100px; height: 49px; object-fit: contain; margin-bottom: 20px;
+          background: #166D50; padding: 4px; border-radius: 4px; }
+    h1 { font-size: 1.35rem; margin: 0 0 4px; letter-spacing: -.01em; }
+    p { margin: 0 0 22px; color: var(--muted); font-size: .92rem; }
+    label { display: block; font-weight: 600; font-size: .9rem; margin-bottom: 6px; }
+    input { width: 100%; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line);
+            border-radius: 7px; padding: 11px 12px; }
+    input:focus-visible, button:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+    button { width: 100%; margin-top: 16px; font: inherit; font-weight: 700; color: var(--brand-ink);
+             background: var(--brand); border: 0; border-radius: 7px; padding: 12px; cursor: pointer; }
+    .error { color: var(--danger); font-size: .9rem; margin: 12px 0 0; }
+  </style>
+</head>
+<body>
+  <main>
+    <img src="{{ url_for('static', filename='icpac-logo.svg') }}" alt="ICPAC">
+    <h1>{{ app_name }}</h1>
+    <p>Enter the team password to record meetings and read reports.</p>
+    <form method="post">
+      <label for="password">Team password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
+      {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+      <button type="submit">Sign in</button>
+    </form>
+  </main>
+</body>
+</html>

@@ -73,3 +73,28 @@ main { padding-top: 30px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+.signout { margin: 0; display: flex; }
+
+/* slides presented in the meeting, used as reference for the report */
+.materials { margin-top: 24px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }
+.materials.dragging { border-color: var(--ok); border-style: dashed; }
+.materials-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.materials-head h3 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 1rem; color: var(--text); }
+.materials-head label.btn { cursor: pointer; }
+.materials-head label.btn:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+.materials .hint { margin-top: 8px; font-size: .88rem; }
+.material-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 6px; }
+.material-list:empty { display: none; }
+.material-list li { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); min-width: 0; }
+.material-list .kind { flex: none; font-size: .7rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--ok); }
+.material-list a { flex: 1 1 auto; min-width: 0; color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.material-list small { flex: none; color: var(--muted); }
+.material-list .remove { flex: none; }
+.materials-stale { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 12px; padding: 10px 12px; border-radius: 8px; background: var(--surface); border: 1px solid var(--line-strong); }
+.materials-stale p { margin: 0; font-size: .9rem; color: var(--text-soft); max-width: 60ch; }
+.materials .notice { margin: 8px 0 0; text-align: left; max-width: none; min-height: 0; }
+@media (max-width: 560px) {
+  .material-list small { display: none; }
+}
+@media print { .materials { display: none !important; } }
+.materials-head label.btn.disabled { opacity: .55; pointer-events: none; }

@@ -1,12 +1,17 @@
 """ICPAC Minutes: record a Teams / Google Meet meeting in the browser, transcribe it with
-Whisper (English or Kiswahili) and turn it into a formatted report via OpenRouter."""
+Whisper (English or Kiswahili) and turn it into a formatted report with Claude or OpenRouter."""
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import math
 import os
 import re
+import secrets
+import time
+from datetime import timedelta
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -14,9 +19,12 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
 
-from flask import Flask, Response, jsonify, render_template, request, send_file  # noqa: E402
+from flask import (Flask, Response, jsonify, redirect, render_template, request,  # noqa: E402
+                   send_file, session, url_for)
+from werkzeug.middleware.proxy_fix import ProxyFix  # noqa: E402
 
 import exports  # noqa: E402
+import materials  # noqa: E402
 import services  # noqa: E402
 from services import LANGUAGES, MAX_MINUTES, REPORT_LANGUAGES, Processor, Store  # noqa: E402
 
@@ -24,6 +32,30 @@ from services import LANGUAGES, MAX_MINUTES, REPORT_LANGUAGES, Processor, Store 
 
 UPLOAD_EXTENSIONS = {".webm", ".ogg", ".wav", ".mp3", ".m4a", ".mp4", ".flac", ".aac"}
 CHUNK_LIMIT = 8 * 1024 * 1024
+LOGIN_ATTEMPTS = 10           # wrong passwords allowed per address ...
+LOGIN_WINDOW = 15 * 60        # ... in this many seconds
+
+
+def _secret_key(data_root: Path) -> str:
+    """SECRET_KEY signs the login cookie. Without one, make a key once and keep it in the data folder."""
+    # Hugging Face Spaces provide SPACE_SIGNING_SECRET, which stays the same across restarts.
+    key = os.environ.get("SECRET_KEY", "").strip() or os.environ.get("SPACE_SIGNING_SECRET", "").strip()
+    if key:
+        return key
+    path = Path(data_root) / ".secret_key"
+    try:
+        key = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        key = ""
+    if not key:
+        key = secrets.token_hex(32)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(key, encoding="utf-8")
+        try:
+            path.chmod(0o600)
+        except OSError:
+            pass
+    return key
 
 
 def create_app(data_dir: Path | None = None, transcriber=None, writer=None) -> Flask:
@@ -49,7 +81,82 @@ def create_app(data_dir: Path | None = None, transcriber=None, writer=None) -> F
     store = Store(data_dir or Path(os.environ.get("DATA_DIR", BASE_DIR / "data")))
     processor = Processor(store, transcriber, writer)
     processor.recover()
+    # Checked once at start: can recordings be saved here, and will they survive a restart?
+    storage = services.storage_check(store.root)
     app.extensions["kikao"] = {"store": store, "processor": processor}
+
+    # login ----------------------------------------------------------------------
+    # APP_PASSWORD turns on a shared team password. HOSTED=1 (set in the Dockerfile) means
+    # the app is on the internet: it then refuses to serve anything until a password is set.
+    password = os.environ.get("APP_PASSWORD", "").strip()
+    hosted = os.environ.get("HOSTED", "").strip() == "1"
+    if hosted:
+        # The host's proxy terminates HTTPS; trust its forwarded address and scheme.
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
+    app.secret_key = _secret_key(store.root)
+    app.config.update(
+        SESSION_COOKIE_NAME="rapporteur_session",
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+        SESSION_COOKIE_SECURE=hosted,
+        # Each request renews the cookie, so a long recording never signs anyone out.
+        PERMANENT_SESSION_LIFETIME=timedelta(days=7),
+    )
+    # Changing APP_PASSWORD signs everyone out, because old cookies hold the old token.
+    login_token = hashlib.sha256(f"rapporteur-login:{password}".encode()).hexdigest()[:32]
+    failed_logins: dict[str, list[float]] = {}
+    app.config["LOGIN_ENABLED"] = bool(password)
+
+    def same_password(given: str) -> bool:
+        return hmac.compare_digest(hashlib.sha256(given.encode()).digest(),
+                                   hashlib.sha256(password.encode()).digest())
+
+    @app.before_request
+    def require_login():
+        if request.endpoint in ("health", "static", "login"):
+            return None
+        if hosted and not password:
+            message = "This server is locked: set APP_PASSWORD in the host's settings and restart it."
+            if request.path.startswith("/api/"):
+                return jsonify({"error": message}), 503
+            return Response(message, status=503, mimetype="text/plain; charset=utf-8")
+        if not password or hmac.compare_digest(str(session.get("auth", "")), login_token):
+            return None
+        if request.path.startswith("/api/"):
+            return jsonify({"error": "You are signed out. Sign in again to continue.", "login": True}), 401
+        return redirect(url_for("login", next=request.path))
+
+    @app.route("/login", methods=["GET", "POST"])
+    def login():
+        if not password:
+            return redirect("/")
+        error, status = None, 200
+        if request.method == "POST":
+            who, now = request.remote_addr or "unknown", time.time()
+            recent = [t for t in failed_logins.get(who, []) if now - t < LOGIN_WINDOW]
+            if len(recent) >= LOGIN_ATTEMPTS:
+                error, status = "Too many wrong passwords. Wait 15 minutes, then try again.", 429
+            elif same_password(request.form.get("password", "")):
+                failed_logins.pop(who, None)
+                session.clear()
+                session.permanent = True
+                session["auth"] = login_token
+                target = request.args.get("next", "/")
+                safe = target.startswith("/") and not target.startswith("//") and "\\" not in target
+                return redirect(target if safe else "/")
+            else:
+                recent.append(now)
+                if len(failed_logins) > 10_000:
+                    failed_logins.clear()
+                failed_logins[who] = recent
+                error, status = "That password is not right.", 401
+        name = os.environ.get("APP_NAME", "").strip() or "ICPAC Minutes"
+        return render_template("login.html", app_name=name, error=error), status
+
+    @app.post("/logout")
+    def logout():
+        session.clear()
+        return redirect(url_for("login"))
 
     def public(meta: dict) -> dict:
         sid = meta["id"]
@@ -74,13 +181,15 @@ def create_app(data_dir: Path | None = None, transcriber=None, writer=None) -> F
         first, _, rest = name.partition(" ")
         return render_template("index.html", max_minutes=MAX_MINUTES, app_name=name,
                                name_first=first, name_rest=rest,
-                               ephemeral=os.environ.get("HOSTED_EPHEMERAL") == "1")
+                               ephemeral=os.environ.get("HOSTED_EPHEMERAL") == "1",
+                               storage=storage, storage_warning=hosted and not (storage["ok"] and storage["persistent"]),
+                               data_dir=str(store.root), login_enabled=bool(password))
 
     @app.get("/health")
     def health():
         return jsonify({"ok": True, "ui_version": "forecast-desk-audio-v2",
                         "report_provider": getattr(processor.writer, "name", "configured"),
-                        "report_model_ready": processor.writer.ready})
+                        "report_model_ready": processor.writer.ready, "storage": storage})
 
     # config -------------------------------------------------------------------
     @app.get("/api/config")
@@ -95,7 +204,9 @@ def create_app(data_dir: Path | None = None, transcriber=None, writer=None) -> F
                             "model": getattr(t, "model", None) or getattr(t, "model_name", None)},
             "writer": {"ready": w.ready, "model": w.model,
                        "backend": getattr(w, "name", "openrouter"),
-                       "label": getattr(w, "label", "configured writer")},
+                       "label": getattr(w, "label", "configured writer"),
+                       "key_name": getattr(w, "key_name", None),
+                       "presets": getattr(w, "presets", None)},
         })
 
     @app.get("/api/template")
@@ -221,6 +332,7 @@ def create_app(data_dir: Path | None = None, transcriber=None, writer=None) -> F
         out["report"] = store.read_text(sid, "report.md")
         out["transcript"] = store.read_json(sid, "transcript.json")
         out["slides"] = store.read_json(sid, "slides.json")
+        out["materials"] = store.list_materials(sid)
         return jsonify(out)
 
     @app.patch("/api/sessions/<sid>")
@@ -288,6 +400,78 @@ def create_app(data_dir: Path | None = None, transcriber=None, writer=None) -> F
         only_report = bool(body.get("report_only")) and (store.dir(sid) / "transcript.json").exists()
         processor.submit(sid, transcribe=not only_report, model=body.get("model") or None)
         return jsonify(public(store.load(sid)))
+
+    # slides presented in the meeting --------------------------------------------
+    def material_name(raw: str) -> str:
+        name = "".join(ch for ch in re.split(r"[\\/]", raw or "")[-1] if ch.isprintable()).strip()
+        stem, ext = os.path.splitext(name)
+        return (stem[:100] or "slides") + ext[:10]
+
+    @app.post("/api/sessions/<sid>/materials")
+    def add_materials(sid):
+        meta, err = get_or_404(sid)
+        if err:
+            return err
+        files = [f for f in request.files.getlist("file") if f and f.filename]
+        if not files:
+            return jsonify({"error": "Choose the PowerPoint or PDF slides to add."}), 400
+
+        def refuse(message):
+            return jsonify({"error": message, "materials": store.list_materials(sid)}), 400
+
+        folder = store.dir(sid) / "materials"
+        for file in files:
+            name = material_name(file.filename)
+            ext = os.path.splitext(name)[1].lower()
+            if ext not in materials.KINDS:
+                return refuse(f"{name}: Upload a PowerPoint .pptx or PDF file. "
+                              "Older .ppt decks can be saved as .pptx from PowerPoint.")
+            if len(store.list_materials(sid)) >= materials.MAX_FILES:
+                return refuse(f"A meeting can hold up to {materials.MAX_FILES} slide files. Remove one first.")
+            folder.mkdir(exist_ok=True)
+            tmp = folder / f".upload-{secrets.token_hex(6)}{ext}"
+            try:
+                size = 0
+                with open(tmp, "wb") as out:
+                    for block in iter(lambda: file.stream.read(1024 * 1024), b""):
+                        size += len(block)
+                        if size > materials.MAX_BYTES:
+                            raise ValueError(f"This file is too large. Keep slide files under "
+                                             f"{materials.MAX_BYTES // (1024 * 1024)} MB.")
+                        out.write(block)
+                try:
+                    pages = materials.extract(tmp)
+                except ValueError:
+                    raise
+                except Exception:
+                    raise ValueError("This file could not be read. Save it again as .pptx or PDF and retry.") from None
+                store.add_material(sid, name, tmp, pages)
+            except ValueError as exc:
+                return refuse(f"{name}: {exc}")
+            finally:
+                tmp.unlink(missing_ok=True)
+        return jsonify({"materials": store.list_materials(sid)}), 201
+
+    @app.get("/api/sessions/<sid>/materials/<mid>")
+    def get_material(sid, mid):
+        meta, err = get_or_404(sid)
+        if err:
+            return err
+        try:
+            item, path = store.material(sid, mid), store.material_file(sid, mid)
+        except KeyError:
+            return jsonify({"error": "Those slides are no longer attached."}), 404
+        return send_file(path, as_attachment=True, download_name=item["name"], conditional=True)
+
+    @app.delete("/api/sessions/<sid>/materials/<mid>")
+    def delete_material(sid, mid):
+        meta, err = get_or_404(sid)
+        if err:
+            return err
+        try:
+            return jsonify({"materials": store.remove_material(sid, mid)})
+        except KeyError:
+            return jsonify({"error": "Those slides are no longer attached."}), 404
 
     # downloads ----------------------------------------------------------------
     def slug(meta):
